@@ -117,6 +117,17 @@ export const api = {
   deleteHoliday: (id) =>
     request(`/settings/holidays/${id}`, { method: 'DELETE' }),
 
+  // Notifications (Admin)
+  getNotifications: (limit = 50, unreadOnly = false) =>
+    request(`/notifications?limit=${limit}&unread_only=${unreadOnly}`),
+  getUnreadCount: () => request('/notifications/unread-count'),
+  markNotificationRead: (id) =>
+    request(`/notifications/${id}/read`, { method: 'PUT' }),
+  markAllNotificationsRead: () =>
+    request('/notifications/mark-all-read', { method: 'PUT' }),
+  deleteNotification: (id) =>
+    request(`/notifications/${id}`, { method: 'DELETE' }),
+
   // Leaves
   getLeaveBalance: () => request('/leaves/balance'),
   getLeaveRequests: () => request('/leaves/requests'),

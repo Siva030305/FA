@@ -2,23 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Sidebar from './Sidebar';
 import {
-  Calendar,
-  Clock,
-  CheckCircle,
-  AlertTriangle,
-  XCircle,
-  ScanFace,
-  Plus,
-  LogOut,
-  User,
-  Coffee,
-  Check,
-  Menu,
-  Sun
+  Calendar, Clock, CheckCircle, AlertTriangle, XCircle,
+  ScanFace, Plus, User, Coffee, Check, X, Menu,
+  Mail, Phone, Building, Briefcase, Hash
 } from 'lucide-react';
 
-export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
-  const [activeTab, setActiveTab] = useState('attendance');
+export default function EmployeeDashboard({ user, companyName, onLogout }) {
+  const [activeTab, setActiveTab] = useState('profile');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [history, setHistory] = useState([]);
   const [todayRecord, setTodayRecord] = useState(null);
@@ -28,18 +18,11 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
 
   const [showApplyLeaveModal, setShowApplyLeaveModal] = useState(false);
   const [newLeave, setNewLeave] = useState({
-    leave_type: 'casual',
-    start_date: '',
-    end_date: '',
-    reason: '',
+    leave_type: 'casual', start_date: '', end_date: '', reason: '',
   });
 
   const [toast, setToast] = useState('');
-
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 3500);
-  };
+  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3500); };
 
   const loadData = async () => {
     setLoading(true);
@@ -50,11 +33,8 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
         api.getLeaveBalance().catch(() => null),
         api.getLeaveRequests().catch(() => []),
       ]);
-
       setHistory(histData || []);
-      if (todayData && todayData.length > 0) {
-        setTodayRecord(todayData[0]);
-      }
+      if (todayData && todayData.length > 0) setTodayRecord(todayData[0]);
       setLeaveBalance(balData);
       setLeaveRequests(reqData || []);
     } catch (err) {
@@ -64,9 +44,7 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
     }
   };
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  useEffect(() => { loadData(); }, []);
 
   const handleApplyLeave = async (e) => {
     e.preventDefault();
@@ -76,230 +54,219 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
       setShowApplyLeaveModal(false);
       setNewLeave({ leave_type: 'casual', start_date: '', end_date: '', reason: '' });
       loadData();
-    } catch (err) {
-      alert(err.message || 'Failed to submit leave');
-    }
+    } catch (err) { alert(err.message || 'Failed to submit leave'); }
   };
 
   const presentDays = history.filter((h) => h.status === 'present').length;
   const lateDays = history.filter((h) => h.status === 'late').length;
   const absentDays = history.filter((h) => h.status === 'absent').length;
 
+  const todayStatusColor = todayRecord
+    ? (todayRecord.status === 'present' ? 'var(--green)' : todayRecord.status === 'late' ? 'var(--amber)' : 'var(--red)')
+    : 'var(--fg-3)';
+
+  const todayStatusText = todayRecord
+    ? (todayRecord.status === 'present' ? 'Present (On Time)' :
+       todayRecord.status === 'late' ? 'Marked Late' :
+       todayRecord.status === 'on_leave' ? 'On Leave' : 'Absent')
+    : 'Not Checked In';
+
   return (
     <div className="dashboard-layout">
       {toast && (
-        <div style={{
-          position: 'fixed',
-          top: '20px',
-          right: '20px',
-          background: 'rgba(16, 185, 129, 0.95)',
-          color: '#ffffff',
-          padding: '12px 20px',
-          borderRadius: 'var(--radius-pill)',
-          boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
-          zIndex: 1000,
-          fontWeight: 700
-        }}>
-          {toast}
+        <div className="toast">
+          <CheckCircle size={16} />
+          <span>{toast}</span>
         </div>
       )}
 
-      {/* LEFT SIDEBAR */}
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onOpenKiosk={onOpenKiosk}
         isFounder={false}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        companyName={companyName}
+        user={user}
+        onLogout={onLogout}
       />
 
-      {/* MAIN CONTENT AREA */}
       <div className="dashboard-main">
-        {/* Top Header Bar */}
-        <header style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '20px',
-          paddingBottom: '16px',
-          borderBottom: '1.5px solid var(--border-light)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <button
-              onClick={() => setMobileSidebarOpen(true)}
-              className="btn btn-secondary"
-              style={{ padding: '8px', display: 'flex' }}
-            >
+        {/* Topbar */}
+        <div className="topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button onClick={() => setMobileSidebarOpen(true)} className="btn btn-ghost btn-icon mobile-only">
               <Menu size={20} />
             </button>
-
             <div>
-              <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: '#042f2e', margin: 0 }}>
-                Employee Portal
+              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--fg)' }}>
+                {activeTab === 'profile' ? 'My Profile' :
+                 activeTab === 'attendance' ? 'Attendance' : 'Leave Management'}
               </h1>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                Code: {user?.employee_code || 'EMP'} • {user?.department || 'Staff'}
-              </span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <button onClick={onOpenKiosk} className="btn btn-cyan" style={{ padding: '8px 16px', fontSize: '0.85rem' }}>
-              <ScanFace size={16} />
-              <span>Face Check-In</span>
-            </button>
-
-            <button onClick={onLogout} className="btn btn-secondary" title="Sign Out" style={{ padding: '8px 12px' }}>
-              <LogOut size={16} />
-            </button>
-
-            <div style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, #00d2d3 0%, #10b981 100%)',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 800
-            }}>
-              {user?.full_name ? user.full_name[0].toUpperCase() : 'E'}
-            </div>
-          </div>
-        </header>
-
-        {/* Top Greeting Card */}
-        <div className="top-greeting-card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            <div style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '50%',
-              background: '#ffffff',
-              boxShadow: '0 4px 14px rgba(0, 210, 211, 0.25)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#00d2d3'
-            }}>
-              <User size={28} />
-            </div>
-            <div>
-              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#065f46', marginBottom: '2px' }}>
-                Employee Dashboard
-              </div>
-              <h2 style={{ fontSize: '1.7rem', fontWeight: 800, color: '#0f172a' }}>
-                Good day, {user?.full_name}
-              </h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                {todayRecord
-                  ? `You are checked in today as ${todayRecord.status.toUpperCase()}`
-                  : 'Check in with face recognition before shift start + grace period.'}
+              <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)' }}>
+                {user?.employee_code || 'EMP'} &middot; {user?.department || 'Staff'}
               </p>
             </div>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Sun size={28} color="#f59e0b" />
-            <div>
-              <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>Shift Open</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Location Verified</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Today's Status Banner */}
-        <div className="app-card" style={{
-          padding: '20px 24px',
-          marginBottom: '24px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          background: todayRecord
-            ? (todayRecord.status === 'present' ? 'var(--accent-green-light)' : todayRecord.status === 'late' ? 'var(--accent-amber-light)' : 'var(--accent-rose-light)')
-            : '#ffffff',
-          borderLeft: `5px solid ${todayRecord ? (todayRecord.status === 'present' ? '#10b981' : todayRecord.status === 'late' ? '#f59e0b' : '#ef4444') : '#00d2d3'}`
-        }}>
-          <div>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 800 }}>
-              Today's Attendance Status
-            </span>
-            <h3 style={{ fontSize: '1.25rem', marginTop: '2px', color: '#0f172a' }}>
-              {todayRecord ? (
-                todayRecord.status === 'present' ? 'Marked Present (On Time)' :
-                todayRecord.status === 'late' ? 'Marked Late' :
-                todayRecord.status === 'on_leave' ? 'On Approved Leave' : 'Auto-marked Absent (Pending check-in)'
-              ) : 'Pending Verification'}
-            </h3>
-            {todayRecord?.check_in_time && (
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '4px' }}>
-                Checked in at {new Date(todayRecord.check_in_time).toLocaleTimeString()}
-              </p>
-            )}
-          </div>
-
-          <button onClick={onOpenKiosk} className="btn btn-cyan">
-            <ScanFace size={18} />
-            <span>{todayRecord?.check_in_time ? 'Re-Verify Face' : 'Check In Now'}</span>
+          <button onClick={() => { window.location.hash = '#/kiosk'; }} className="btn btn-primary btn-sm">
+            <ScanFace size={14} />
+            <span>Face Check-In</span>
           </button>
         </div>
 
-        {/* TAB 1: ATTENDANCE */}
-        {activeTab === 'attendance' && (
+        {/* Today's Status Banner */}
+        <div className="section-card" style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-              <div className="app-card" style={{ padding: '20px', borderLeft: '4px solid #10b981' }}>
-                <span style={{ color: '#065f46', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Days Present</span>
-                <h3 style={{ fontSize: '2rem', marginTop: '4px', color: '#10b981' }}>{presentDays}</h3>
+            <div style={{ fontSize: '0.6875rem', textTransform: 'uppercase', fontWeight: 700, color: 'var(--fg-4)', letterSpacing: '0.05em', marginBottom: 2 }}>
+              Today's Status
+            </div>
+            <div style={{ fontSize: '1.125rem', fontWeight: 700, color: todayStatusColor }}>
+              {todayStatusText}
+            </div>
+            {todayRecord?.check_in_time && (
+              <div style={{ fontSize: '0.75rem', color: 'var(--fg-3)', marginTop: 2 }}>
+                Checked in at {new Date(todayRecord.check_in_time).toLocaleTimeString()}
               </div>
+            )}
+          </div>
+          <button onClick={() => { window.location.hash = '#/kiosk'; }} className="btn btn-secondary btn-sm">
+            <ScanFace size={14} />
+            <span>{todayRecord?.check_in_time ? 'Re-Verify' : 'Check In Now'}</span>
+          </button>
+        </div>
 
-              <div className="app-card" style={{ padding: '20px', borderLeft: '4px solid #f59e0b' }}>
-                <span style={{ color: '#92400e', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Days Late</span>
-                <h3 style={{ fontSize: '2rem', marginTop: '4px', color: '#f59e0b' }}>{lateDays}</h3>
+        {/* PROFILE TAB */}
+        {activeTab === 'profile' && (
+          <div className="section-card">
+            <div className="section-card-header">
+              <h3 className="section-card-title">Personal Information</h3>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 28, paddingBottom: 24, borderBottom: '1px solid var(--border)' }}>
+              <div className="profile-avatar" style={{ width: 72, height: 72, fontSize: '1.5rem' }}>
+                {user?.full_name ? user.full_name[0].toUpperCase() : 'E'}
               </div>
-
-              <div className="app-card" style={{ padding: '20px', borderLeft: '4px solid #ef4444' }}>
-                <span style={{ color: '#991b1b', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Days Absent</span>
-                <h3 style={{ fontSize: '2rem', marginTop: '4px', color: '#ef4444' }}>{absentDays}</h3>
+              <div>
+                <h2 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--fg)', marginBottom: 2 }}>
+                  {user?.full_name || 'Employee'}
+                </h2>
+                <p style={{ fontSize: '0.875rem', color: 'var(--fg-3)' }}>
+                  {user?.designation || 'Staff'} &middot; {user?.department || 'Department'}
+                </p>
+                <span className={`badge ${user?.is_active !== false ? 'badge-present' : 'badge-absent'}`} style={{ marginTop: 6 }}>
+                  {user?.is_active !== false ? 'Active' : 'Inactive'}
+                </span>
               </div>
             </div>
 
-            <div className="app-card" style={{ padding: '24px' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '16px' }}>My Attendance Log</h3>
+            <div className="profile-info-grid">
+              <div className="profile-field">
+                <div className="profile-field-icon"><Hash size={16} /></div>
+                <div>
+                  <div className="profile-field-label">Employee ID</div>
+                  <div className="profile-field-value">{user?.employee_code || '—'}</div>
+                </div>
+              </div>
+              <div className="profile-field">
+                <div className="profile-field-icon"><Mail size={16} /></div>
+                <div>
+                  <div className="profile-field-label">Email</div>
+                  <div className="profile-field-value">{user?.email || '—'}</div>
+                </div>
+              </div>
+              <div className="profile-field">
+                <div className="profile-field-icon"><Building size={16} /></div>
+                <div>
+                  <div className="profile-field-label">Department</div>
+                  <div className="profile-field-value">{user?.department || '—'}</div>
+                </div>
+              </div>
+              <div className="profile-field">
+                <div className="profile-field-icon"><Briefcase size={16} /></div>
+                <div>
+                  <div className="profile-field-label">Designation</div>
+                  <div className="profile-field-value">{user?.designation || '—'}</div>
+                </div>
+              </div>
+              <div className="profile-field">
+                <div className="profile-field-icon"><Phone size={16} /></div>
+                <div>
+                  <div className="profile-field-label">Phone</div>
+                  <div className="profile-field-value">{user?.phone || 'Not provided'}</div>
+                </div>
+              </div>
+              <div className="profile-field">
+                <div className="profile-field-icon"><ScanFace size={16} /></div>
+                <div>
+                  <div className="profile-field-label">Face Enrollment</div>
+                  <div className="profile-field-value">{user?.face_enrolled ? 'Enrolled' : 'Not Enrolled'}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ATTENDANCE TAB */}
+        {activeTab === 'attendance' && (
+          <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16, marginBottom: 24 }}>
+              <div className="stat-card">
+                <div className="stat-card-icon" style={{ background: 'var(--green-light)', color: 'var(--green)' }}>
+                  <CheckCircle size={20} />
+                </div>
+                <div>
+                  <div className="stat-card-label">Present</div>
+                  <div className="stat-card-value" style={{ color: 'var(--green)' }}>{presentDays}</div>
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="stat-card-icon" style={{ background: 'var(--amber-light)', color: 'var(--amber)' }}>
+                  <Clock size={20} />
+                </div>
+                <div>
+                  <div className="stat-card-label">Late</div>
+                  <div className="stat-card-value" style={{ color: 'var(--amber)' }}>{lateDays}</div>
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="stat-card-icon" style={{ background: 'var(--red-light)', color: 'var(--red)' }}>
+                  <XCircle size={20} />
+                </div>
+                <div>
+                  <div className="stat-card-label">Absent</div>
+                  <div className="stat-card-value" style={{ color: 'var(--red)' }}>{absentDays}</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="section-card">
+              <div className="section-card-header">
+                <h3 className="section-card-title">Attendance History</h3>
+              </div>
               <div className="data-table-container">
                 <table className="data-table">
                   <thead>
                     <tr>
                       <th>Date</th>
                       <th>Status</th>
-                      <th>Check-In Time</th>
-                      <th>Office Distance</th>
-                      <th>Anti-Spoofing</th>
+                      <th>Check-In</th>
+                      <th>Distance</th>
+                      <th>Liveness</th>
                       <th>Remarks</th>
                     </tr>
                   </thead>
                   <tbody>
                     {history.length === 0 ? (
-                      <tr>
-                        <td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-dim)' }}>
-                          No past records found.
-                        </td>
-                      </tr>
+                      <tr><td colSpan="6" className="empty-state">No records found.</td></tr>
                     ) : (
                       history.map((rec) => (
                         <tr key={rec.id}>
-                          <td><strong>{rec.attendance_date}</strong></td>
-                          <td>
-                            <span className={`badge badge-${rec.status}`}>
-                              {rec.status}
-                            </span>
-                          </td>
+                          <td style={{ fontWeight: 600 }}>{rec.attendance_date}</td>
+                          <td><span className={`badge badge-${rec.status}`}>{rec.status}</span></td>
                           <td>{rec.check_in_time ? new Date(rec.check_in_time).toLocaleTimeString() : '—'}</td>
                           <td>{rec.distance_from_office_meters !== null ? `${rec.distance_from_office_meters} m` : '—'}</td>
                           <td>{rec.liveness_score !== null ? `${(rec.liveness_score * 100).toFixed(0)}%` : '—'}</td>
-                          <td style={{ color: 'var(--text-muted)' }}>{rec.remarks || '—'}</td>
+                          <td style={{ color: 'var(--fg-3)' }}>{rec.remarks || '—'}</td>
                         </tr>
                       ))
                     )}
@@ -310,45 +277,56 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
           </div>
         )}
 
-        {/* TAB 2: LEAVES */}
+        {/* LEAVES TAB */}
         {activeTab === 'leaves' && (
           <div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-              <div className="app-card" style={{ padding: '20px' }}>
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Annual Leave</span>
-                <h3 style={{ fontSize: '2rem', marginTop: '4px', color: '#0f172a' }}>
-                  {(leaveBalance?.annual_leave_total || 12) - (leaveBalance?.annual_leave_used || 0)}
-                  <span style={{ fontSize: '0.9rem', color: 'var(--text-dim)', fontWeight: 400 }}> / 12 left</span>
-                </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16, marginBottom: 24 }}>
+              <div className="stat-card">
+                <div className="stat-card-icon" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
+                  <Calendar size={20} />
+                </div>
+                <div>
+                  <div className="stat-card-label">Annual Leave</div>
+                  <div className="stat-card-value">
+                    {(leaveBalance?.annual_leave_total || 12) - (leaveBalance?.annual_leave_used || 0)}
+                    <span style={{ fontSize: '0.75rem', color: 'var(--fg-4)', fontWeight: 400 }}> / 12</span>
+                  </div>
+                </div>
               </div>
-
-              <div className="app-card" style={{ padding: '20px' }}>
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Sick Leave</span>
-                <h3 style={{ fontSize: '2rem', marginTop: '4px', color: '#0f172a' }}>
-                  {(leaveBalance?.sick_leave_total || 6) - (leaveBalance?.sick_leave_used || 0)}
-                  <span style={{ fontSize: '0.9rem', color: 'var(--text-dim)', fontWeight: 400 }}> / 6 left</span>
-                </h3>
+              <div className="stat-card">
+                <div className="stat-card-icon" style={{ background: 'var(--red-light)', color: 'var(--red)' }}>
+                  <AlertTriangle size={20} />
+                </div>
+                <div>
+                  <div className="stat-card-label">Sick Leave</div>
+                  <div className="stat-card-value">
+                    {(leaveBalance?.sick_leave_total || 6) - (leaveBalance?.sick_leave_used || 0)}
+                    <span style={{ fontSize: '0.75rem', color: 'var(--fg-4)', fontWeight: 400 }}> / 6</span>
+                  </div>
+                </div>
               </div>
-
-              <div className="app-card" style={{ padding: '20px' }}>
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Casual Leave</span>
-                <h3 style={{ fontSize: '2rem', marginTop: '4px', color: '#0f172a' }}>
-                  {(leaveBalance?.casual_leave_total || 6) - (leaveBalance?.casual_leave_used || 0)}
-                  <span style={{ fontSize: '0.9rem', color: 'var(--text-dim)', fontWeight: 400 }}> / 6 left</span>
-                </h3>
+              <div className="stat-card">
+                <div className="stat-card-icon" style={{ background: 'var(--amber-light)', color: 'var(--amber)' }}>
+                  <Coffee size={20} />
+                </div>
+                <div>
+                  <div className="stat-card-label">Casual Leave</div>
+                  <div className="stat-card-value">
+                    {(leaveBalance?.casual_leave_total || 6) - (leaveBalance?.casual_leave_used || 0)}
+                    <span style={{ fontSize: '0.75rem', color: 'var(--fg-4)', fontWeight: 400 }}> / 6</span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="app-card" style={{ padding: '24px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+            <div className="section-card">
+              <div className="section-card-header">
                 <div>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>My Leave Requests</h3>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                    Approved leaves exempt you from morning absence marking.
-                  </p>
+                  <h3 className="section-card-title">My Leave Requests</h3>
+                  <p className="section-card-desc">Approved leaves exempt you from absence marking</p>
                 </div>
-                <button onClick={() => setShowApplyLeaveModal(true)} className="btn btn-cyan">
-                  <Plus size={18} />
+                <button onClick={() => setShowApplyLeaveModal(true)} className="btn btn-primary btn-sm">
+                  <Plus size={14} />
                   <span>Apply for Leave</span>
                 </button>
               </div>
@@ -366,18 +344,14 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
                   </thead>
                   <tbody>
                     {leaveRequests.length === 0 ? (
-                      <tr>
-                        <td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-dim)' }}>
-                          No leave applications filed.
-                        </td>
-                      </tr>
+                      <tr><td colSpan="5" className="empty-state">No leave applications filed.</td></tr>
                     ) : (
                       leaveRequests.map((req) => (
                         <tr key={req.id}>
-                          <td><strong style={{ textTransform: 'capitalize' }}>{req.leave_type}</strong></td>
+                          <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{req.leave_type}</td>
                           <td>{req.start_date} to {req.end_date}</td>
                           <td>{req.days_count}d</td>
-                          <td style={{ color: 'var(--text-muted)' }}>{req.reason}</td>
+                          <td style={{ color: 'var(--fg-3)' }}>{req.reason}</td>
                           <td>
                             <span className={`badge badge-${req.status === 'approved' ? 'present' : req.status === 'rejected' ? 'absent' : 'leave'}`}>
                               {req.status}
@@ -394,19 +368,21 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
         )}
       </div>
 
-      {/* MODAL: APPLY LEAVE */}
+      {/* APPLY LEAVE MODAL */}
       {showApplyLeaveModal && (
         <div className="modal-overlay">
-          <div className="modal-content" style={{ padding: '32px' }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '18px' }}>Apply for Leave</h3>
+          <div className="modal-content">
+            <div className="modal-header">
+              <h3 className="modal-title">Apply for Leave</h3>
+              <button onClick={() => setShowApplyLeaveModal(false)} className="btn btn-ghost btn-icon">
+                <X size={18} />
+              </button>
+            </div>
+
             <form onSubmit={handleApplyLeave}>
               <div className="form-group">
                 <label className="form-label">Leave Type</label>
-                <select
-                  className="form-input-pill"
-                  value={newLeave.leave_type}
-                  onChange={(e) => setNewLeave({ ...newLeave, leave_type: e.target.value })}
-                >
+                <select className="form-input" value={newLeave.leave_type} onChange={(e) => setNewLeave({ ...newLeave, leave_type: e.target.value })}>
                   <option value="casual">Casual Leave</option>
                   <option value="sick">Sick Leave</option>
                   <option value="annual">Annual Leave</option>
@@ -414,49 +390,25 @@ export default function EmployeeDashboard({ user, onLogout, onOpenKiosk }) {
                 </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div className="form-group">
                   <label className="form-label">Start Date</label>
-                  <input
-                    type="date"
-                    className="form-input-pill"
-                    value={newLeave.start_date}
-                    onChange={(e) => setNewLeave({ ...newLeave, start_date: e.target.value })}
-                    required
-                  />
+                  <input type="date" className="form-input" value={newLeave.start_date} onChange={(e) => setNewLeave({ ...newLeave, start_date: e.target.value })} required />
                 </div>
                 <div className="form-group">
                   <label className="form-label">End Date</label>
-                  <input
-                    type="date"
-                    className="form-input-pill"
-                    value={newLeave.end_date}
-                    onChange={(e) => setNewLeave({ ...newLeave, end_date: e.target.value })}
-                    required
-                  />
+                  <input type="date" className="form-input" value={newLeave.end_date} onChange={(e) => setNewLeave({ ...newLeave, end_date: e.target.value })} required />
                 </div>
               </div>
 
               <div className="form-group">
                 <label className="form-label">Reason</label>
-                <textarea
-                  className="form-input-pill"
-                  rows={3}
-                  style={{ borderRadius: '16px' }}
-                  placeholder="Reason for taking leave"
-                  value={newLeave.reason}
-                  onChange={(e) => setNewLeave({ ...newLeave, reason: e.target.value })}
-                  required
-                />
+                <textarea className="form-input" rows={3} placeholder="Reason for taking leave" value={newLeave.reason} onChange={(e) => setNewLeave({ ...newLeave, reason: e.target.value })} required />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
-                <button type="button" onClick={() => setShowApplyLeaveModal(false)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-cyan">
-                  Submit Request
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+                <button type="button" onClick={() => setShowApplyLeaveModal(false)} className="btn btn-secondary">Cancel</button>
+                <button type="submit" className="btn btn-primary">Submit Request</button>
               </div>
             </form>
           </div>
