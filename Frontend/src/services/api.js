@@ -52,6 +52,7 @@ export const api = {
 
   // Employees Management (Founder)
   getEmployees: () => request('/employees'),
+  getNextEmployeeCode: () => request('/employees/next-code'),
   createEmployee: (payload) =>
     request('/employees', {
       method: 'POST',

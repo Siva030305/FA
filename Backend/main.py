@@ -1,7 +1,10 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from contextlib import asynccontextmanager
 import logging
+import traceback
 import uvicorn
 
 from app.config import settings
@@ -11,6 +14,7 @@ from app.routers.attendance import router as attendance_router
 from app.routers.enrollment import router as enrollment_router
 from app.routers.leaves import router as leaves_router
 from app.routers.settings import router as settings_router
+from app.routers.notifications import router as notifications_router
 from app.services.scheduler_service import start_scheduler, shutdown_scheduler
 
 # Configure logging
@@ -19,6 +23,20 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 )
 logger = logging.getLogger("main")
+
+
+class CatchAllMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as exc:
+            logger.error(f"Unhandled error: {request.method} {request.url.path}: {exc}")
+            logger.error(traceback.format_exc())
+            return JSONResponse(
+                status_code=500,
+                content={"detail": str(exc)},
+            )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,7 +54,8 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Enable CORS for Frontend communication
+# Middleware order matters: CatchAll wraps everything, then CORS adds headers
+app.add_middleware(CatchAllMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -59,6 +78,8 @@ app.include_router(attendance_router)
 app.include_router(enrollment_router)
 app.include_router(leaves_router)
 app.include_router(settings_router)
+app.include_router(notifications_router)
+
 
 @app.get("/")
 def root():
@@ -66,10 +87,10 @@ def root():
         "service": "AI Face Attendance System API",
         "status": "online",
         "models": {
-            "detection": "SCRFD",
-            "recognition": "ArcFace 512D",
-            "security": "Anti-Spoofing / Liveness Check",
-            "geofencing": "Enabled"
+            "detection": "SCRFD / antelopev2",
+            "recognition": "GLinT360K 512D",
+            "security": "Multi-Signal Anti-Spoofing",
+            "geofencing": "Enabled (soft — notifications)"
         }
     }
 

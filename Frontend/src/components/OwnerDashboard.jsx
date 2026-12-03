@@ -24,7 +24,9 @@ import {
   X,
   Menu,
   Sun,
-  Bell
+  Radio,
+  ArrowRight,
+  CheckCircle2
 } from 'lucide-react';
 
 export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
@@ -37,8 +39,9 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Modals
+  // Modals & Popups
   const [showAddEmployeeModal, setShowAddEmployeeModal] = useState(false);
+  const [createdEmployeeSuccess, setCreatedEmployeeSuccess] = useState(null);
   const [enrollTargetEmployee, setEnrollTargetEmployee] = useState(null);
   const [showAddHolidayModal, setShowAddHolidayModal] = useState(false);
 
@@ -52,6 +55,8 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
     designation: 'Developer',
     phone: '',
   });
+  const [addEmployeeLoading, setAddEmployeeLoading] = useState(false);
+  const [addEmployeeError, setAddEmployeeError] = useState('');
 
   const [newHoliday, setNewHoliday] = useState({
     holiday_date: '',
@@ -70,6 +75,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
     grace_period_minutes: 15,
   });
 
+  const [gpsDetecting, setGpsDetecting] = useState(false);
   const [toast, setToast] = useState('');
 
   const showToast = (msg) => {
@@ -99,7 +105,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           office_name: setts.office_name || 'Headquarters',
           office_latitude: setts.office_latitude,
           office_longitude: setts.office_longitude,
-          geofence_radius_meters: setts.geofence_radius_meters,
+          geofence_radius_meters: setts.geofence_radius_meters || 100,
           work_start_time: setts.work_start_time || '09:00:00',
           work_end_time: setts.work_end_time || '18:00:00',
           grace_period_minutes: setts.grace_period_minutes || 15,
@@ -116,24 +122,37 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
     loadAllData();
   }, []);
 
+  // Fetch the next unique Employee ID when opening the Add Employee modal
+  const openAddEmployeeModal = async () => {
+    setAddEmployeeError('');
+    setCreatedEmployeeSuccess(null);
+    setShowAddEmployeeModal(true);
+    try {
+      const res = await api.getNextEmployeeCode();
+      setNewEmployee((prev) => ({
+        ...prev,
+        employee_code: res.next_employee_code || 'EMP-001',
+      }));
+    } catch {
+      setNewEmployee((prev) => ({ ...prev, employee_code: 'EMP-001' }));
+    }
+  };
+
+  // STEP 1: Create Employee Account
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
+    setAddEmployeeLoading(true);
+    setAddEmployeeError('');
+
     try {
-      await api.createEmployee(newEmployee);
-      showToast(`Employee ${newEmployee.full_name} created successfully!`);
-      setShowAddEmployeeModal(false);
-      setNewEmployee({
-        full_name: '',
-        email: '',
-        password: '',
-        employee_code: '',
-        department: 'Engineering',
-        designation: 'Developer',
-        phone: '',
-      });
+      const res = await api.createEmployee(newEmployee);
+      setCreatedEmployeeSuccess(res.employee);
+      showToast(`Employee ${res.employee.full_name} created with ID ${res.employee.employee_code}!`);
       loadAllData();
     } catch (err) {
-      alert(err.message || 'Failed to create employee');
+      setAddEmployeeError(err.message || 'Failed to create employee. Please try again.');
+    } finally {
+      setAddEmployeeLoading(false);
     }
   };
 
@@ -165,10 +184,10 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
     e.preventDefault();
     try {
       await api.updateSettings(settingsForm);
-      showToast('Settings & Geofence updated!');
+      showToast('Office geofence & shift configuration updated successfully!');
       loadAllData();
     } catch (err) {
-      alert(err.message || 'Failed to update settings');
+      showToast(err.message || 'Failed to update settings');
     }
   };
 
@@ -192,17 +211,29 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
     }
   };
 
+  // Detect Founder's Current Location for Workplace Geofence
   const useCurrentLocationForOffice = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition((pos) => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser.');
+      return;
+    }
+    setGpsDetecting(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
         setSettingsForm((prev) => ({
           ...prev,
           office_latitude: parseFloat(pos.coords.latitude.toFixed(6)),
           office_longitude: parseFloat(pos.coords.longitude.toFixed(6)),
         }));
-        showToast('Office GPS location updated!');
-      });
-    }
+        setGpsDetecting(false);
+        showToast(`Office coordinates set to your current GPS: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`);
+      },
+      (err) => {
+        setGpsDetecting(false);
+        alert('Could not access current GPS location. Please allow browser location permissions.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   // Metrics
@@ -210,7 +241,6 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
   const presentToday = attendanceToday.filter((a) => a.status === 'present').length;
   const lateToday = attendanceToday.filter((a) => a.status === 'late').length;
   const absentToday = attendanceToday.filter((a) => a.status === 'absent').length;
-  const onLeaveToday = attendanceToday.filter((a) => a.status === 'on_leave').length;
 
   return (
     <div className="dashboard-layout">
@@ -241,7 +271,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenKiosk={onOpenKiosk}
-        onAddEmployee={() => setShowAddEmployeeModal(true)}
+        onAddEmployee={openAddEmployeeModal}
         isFounder={true}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -249,7 +279,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
 
       {/* MAIN CONTENT AREA */}
       <div className="dashboard-main">
-        {/* Top Header Bar (Matching SAFENod Image 3) */}
+        {/* Top Header Bar */}
         <header style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -259,7 +289,6 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           borderBottom: '1.5px solid var(--border-light)'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            {/* Mobile Hamburger Menu Toggle */}
             <button
               onClick={() => setMobileSidebarOpen(true)}
               className="btn btn-secondary"
@@ -268,7 +297,6 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
               <Menu size={20} />
             </button>
 
-            {/* Brand Logo Header */}
             <div>
               <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: '#042f2e', margin: 0 }}>
                 {companySettings?.company_name || 'FaceNod'}
@@ -286,7 +314,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
               style={{ fontSize: '0.85rem', padding: '8px 16px' }}
             >
               <SettingsIcon size={16} />
-              <span>Admin Settings</span>
+              <span>Geofence & Shifts</span>
             </button>
 
             <button
@@ -298,7 +326,6 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
               <LogOut size={16} />
             </button>
 
-            {/* User Avatar */}
             <div style={{
               width: '40px',
               height: '40px',
@@ -316,7 +343,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           </div>
         </header>
 
-        {/* Top Greeting Banner (Inspired by SAFENod Image 3) */}
+        {/* Top Greeting Banner */}
         <div className="top-greeting-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             <div style={{
@@ -334,13 +361,13 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
             </div>
             <div>
               <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#065f46', marginBottom: '2px' }}>
-                Need help? 🤖 AI Assistant active
+                Founder Control Portal
               </div>
               <h2 style={{ fontSize: '1.7rem', fontWeight: 800, color: '#0f172a' }}>
                 Good to see you, {user?.full_name || 'Boss'}
               </h2>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                Here is your staff attendance overview for today. Stay safe, stay sharp.
+                Workplace Geofence: <strong>{companySettings?.office_name || 'Main Office'}</strong> ({companySettings?.geofence_radius_meters || 100}m radius)
               </p>
             </div>
           </div>
@@ -349,7 +376,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
             <Sun size={28} color="#f59e0b" />
             <div>
               <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>29°C</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Work Shift Active</div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Workplace Active</div>
             </div>
           </div>
         </div>
@@ -357,7 +384,6 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div>
-            {/* Metric Cards Row */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '16px', marginBottom: '24px' }}>
               <div className="app-card" style={{ padding: '22px' }}>
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 800 }}>Total Staff</span>
@@ -384,13 +410,12 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
               </div>
             </div>
 
-            {/* Recent Activity Stream (Inspired by SAFENod Image 3) */}
             <div className="app-card" style={{ padding: '24px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
                 <div>
                   <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Recent Attendance Activity</h3>
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                    Live verification events across all employee face scans today
+                    Live facial verification events with geofence validation
                   </p>
                 </div>
                 <button onClick={handleTriggerMorningRoutine} className="btn btn-secondary" style={{ fontSize: '0.85rem' }}>
@@ -445,7 +470,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                         {att.distance_from_office_meters !== null && (
                           <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            📍 {att.distance_from_office_meters}m
+                            📍 {att.distance_from_office_meters}m from office
                           </span>
                         )}
                         <span className={`badge badge-${att.status}`}>
@@ -460,19 +485,19 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           </div>
         )}
 
-        {/* TAB 2: EMPLOYEES */}
+        {/* TAB 2: EMPLOYEES (Separated Step 1 Creation & Step 2 Face Registration) */}
         {activeTab === 'employees' && (
           <div className="app-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
               <div>
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Staff Directory</h3>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                  Manage employee accounts and register their 6 facial recognition vectors.
+                  Step 1: Add Employee (auto ID) • Step 2: Register 6 face captures (location-independent).
                 </p>
               </div>
-              <button onClick={() => setShowAddEmployeeModal(true)} className="btn btn-cyan">
+              <button onClick={openAddEmployeeModal} className="btn btn-cyan">
                 <UserPlus size={18} />
-                <span>Add Employee</span>
+                <span>Add Employee (Step 1)</span>
               </button>
             </div>
 
@@ -480,27 +505,39 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Code</th>
+                    <th>Employee ID</th>
                     <th>Full Name</th>
                     <th>Department</th>
                     <th>Email</th>
                     <th>Face Vectors</th>
                     <th>Status</th>
-                    <th>Actions</th>
+                    <th>Step 2: Face Enrollment</th>
                   </tr>
                 </thead>
                 <tbody>
                   {employees.length === 0 ? (
                     <tr>
                       <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-dim)' }}>
-                        No employees registered yet.
+                        No employees registered yet. Click "Add Employee" to create your first team member.
                       </td>
                     </tr>
                   ) : (
                     employees.map((emp) => (
                       <tr key={emp.id}>
-                        <td><strong>{emp.employee_code || 'EMP'}</strong></td>
-                        <td>{emp.full_name}</td>
+                        <td>
+                          <span style={{
+                            background: '#e0f2fe',
+                            color: '#0369a1',
+                            padding: '4px 10px',
+                            borderRadius: 'var(--radius-pill)',
+                            fontWeight: 800,
+                            fontFamily: 'var(--font-mono)',
+                            fontSize: '0.82rem'
+                          }}>
+                            {emp.employee_code || 'EMP'}
+                          </span>
+                        </td>
+                        <td><strong>{emp.full_name}</strong></td>
                         <td>{emp.department} • {emp.designation}</td>
                         <td>{emp.email}</td>
                         <td>
@@ -512,7 +549,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                           ) : (
                             <span className="badge badge-absent">
                               <XCircle size={12} />
-                              Pending Face
+                              Needs Face Scan
                             </span>
                           )}
                         </td>
@@ -525,10 +562,15 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                           <button
                             onClick={() => setEnrollTargetEmployee(emp)}
                             className="btn btn-secondary"
-                            style={{ padding: '6px 14px', fontSize: '0.82rem', gap: '6px' }}
+                            style={{
+                              padding: '7px 14px',
+                              fontSize: '0.82rem',
+                              gap: '6px',
+                              borderColor: emp.face_enrolled ? 'var(--border-light)' : 'var(--brand-cyan)'
+                            }}
                           >
-                            <ScanFace size={15} color="#00d2d3" />
-                            <span>{emp.face_enrolled ? 'Re-Enroll (6)' : 'Enroll 6 Photos'}</span>
+                            <ScanFace size={16} color="#00d2d3" />
+                            <span>{emp.face_enrolled ? 'Update Face (6)' : 'Register Face (Step 2)'}</span>
                           </button>
                         </td>
                       </tr>
@@ -545,7 +587,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           <div className="app-card" style={{ padding: '24px' }}>
             <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '6px' }}>Today's Full Attendance Ledger</h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '20px' }}>
-              Detailed GPS geofence distances, ArcFace cosine similarity, and anti-spoofing scores.
+              GPS geofence distances, ArcFace cosine similarity, and anti-spoofing scores.
             </p>
 
             <div className="data-table-container">
@@ -598,7 +640,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           </div>
         )}
 
-        {/* TAB 4: HOLIDAY CALENDAR */}
+        {/* TAB 4: HOLIDAYS */}
         {activeTab === 'holidays' && (
           <div className="app-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
@@ -718,22 +760,82 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
           </div>
         )}
 
-        {/* TAB 6: SETTINGS */}
+        {/* TAB 6: GEOFENCING & SHIFTS (Requirement 1 & 5) */}
         {activeTab === 'settings' && (
-          <div className="app-card" style={{ padding: '32px', maxWidth: '720px' }}>
-            <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '6px' }}>Office Geofencing & Shift Times</h3>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', marginBottom: '24px' }}>
-              Attendance is strictly accepted within this office geofence radius.
-            </p>
+          <div className="app-card" style={{ padding: '32px', maxWidth: '780px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
+              <div>
+                <h3 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Company Geofence & Shifts</h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                  Configure workplace coordinates and permitted attendance check-in radius.
+                </p>
+              </div>
+              <span className="badge badge-present" style={{ gap: '6px' }}>
+                <Radio size={12} />
+                Strict Geofencing Active
+              </span>
+            </div>
+
+            {/* Visual Geofence Map / Radar Banner */}
+            <div style={{
+              background: 'linear-gradient(135deg, #e0f9f5 0%, #edfbf7 100%)',
+              border: '1.5px solid var(--brand-cyan-border)',
+              borderRadius: 'var(--radius-lg)',
+              padding: '20px 24px',
+              marginBottom: '24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '16px'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                <div style={{
+                  width: '54px',
+                  height: '54px',
+                  borderRadius: '50%',
+                  background: '#00d2d3',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 0 20px rgba(0, 210, 211, 0.4)'
+                }}>
+                  <MapPin size={28} />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#042f2e' }}>
+                    {settingsForm.office_name || 'Main Workplace'} Center
+                  </div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--text-body)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                    Lat: {settingsForm.office_latitude.toFixed(5)} • Long: {settingsForm.office_longitude.toFixed(5)}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#065f46', fontWeight: 700, marginTop: '4px' }}>
+                    ✅ Radius: {settingsForm.geofence_radius_meters}m • Face Enrollment is unrestricted from anywhere.
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={useCurrentLocationForOffice}
+                className="btn btn-cyan"
+                style={{ padding: '10px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap' }}
+                disabled={gpsDetecting}
+              >
+                <MapPin size={16} />
+                <span>{gpsDetecting ? 'Detecting GPS...' : 'Use My Current Location'}</span>
+              </button>
+            </div>
 
             <form onSubmit={handleUpdateSettings}>
               <div className="form-group">
-                <label className="form-label">Company Name</label>
+                <label className="form-label">Workplace / Office Name</label>
                 <input
                   type="text"
                   className="form-input-pill"
-                  value={settingsForm.company_name}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, company_name: e.target.value })}
+                  value={settingsForm.office_name}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, office_name: e.target.value })}
+                  placeholder="e.g. Headquarters Campus"
                   required
                 />
               </div>
@@ -746,7 +848,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                     step="any"
                     className="form-input-pill"
                     value={settingsForm.office_latitude}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, office_latitude: parseFloat(e.target.value) })}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, office_latitude: parseFloat(e.target.value) || 0 })}
                     required
                   />
                 </div>
@@ -757,38 +859,52 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                     step="any"
                     className="form-input-pill"
                     value={settingsForm.office_longitude}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, office_longitude: parseFloat(e.target.value) })}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, office_longitude: parseFloat(e.target.value) || 0 })}
                     required
                   />
                 </div>
               </div>
 
-              <div style={{ marginBottom: '18px' }}>
-                <button
-                  type="button"
-                  onClick={useCurrentLocationForOffice}
-                  className="btn btn-secondary"
-                  style={{ fontSize: '0.85rem' }}
-                >
-                  <MapPin size={16} color="#00d2d3" />
-                  <span>Use My Current Location as Office Center</span>
-                </button>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Geofence Radius (Meters)</label>
+              {/* Radius Presets and Custom Input */}
+              <div className="form-group" style={{ marginBottom: '24px' }}>
+                <label className="form-label">Geofence Radius (in Metres)</label>
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                  {[100, 200, 500, 1000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSettingsForm({ ...settingsForm, geofence_radius_meters: preset })}
+                      className="btn"
+                      style={{
+                        padding: '6px 16px',
+                        fontSize: '0.82rem',
+                        background: settingsForm.geofence_radius_meters === preset ? '#00d2d3' : 'var(--bg-page-soft)',
+                        color: settingsForm.geofence_radius_meters === preset ? '#042f2e' : 'var(--text-body)',
+                        border: `1.5px solid ${settingsForm.geofence_radius_meters === preset ? '#00d2d3' : 'var(--border-light)'}`,
+                        fontWeight: 700
+                      }}
+                    >
+                      {preset} m
+                    </button>
+                  ))}
+                </div>
                 <input
                   type="number"
                   className="form-input-pill"
                   value={settingsForm.geofence_radius_meters}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, geofence_radius_meters: parseFloat(e.target.value) })}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, geofence_radius_meters: parseFloat(e.target.value) || 100 })}
+                  placeholder="Custom radius in metres"
                   required
                 />
+                <small style={{ color: 'var(--text-dim)', fontSize: '0.78rem', display: 'block', marginTop: '6px' }}>
+                  Employees must be within this distance ({settingsForm.geofence_radius_meters}m) from workplace coordinates to mark check-in.
+                </small>
               </div>
 
+              {/* Shift Timing Rules */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
                 <div className="form-group">
-                  <label className="form-label">Shift Start</label>
+                  <label className="form-label">Shift Start Time</label>
                   <input
                     type="text"
                     className="form-input-pill"
@@ -798,7 +914,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Shift End</label>
+                  <label className="form-label">Shift End Time</label>
                   <input
                     type="text"
                     className="form-input-pill"
@@ -808,114 +924,247 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Grace (Mins)</label>
+                  <label className="form-label">Grace Period (Mins)</label>
                   <input
                     type="number"
                     className="form-input-pill"
                     value={settingsForm.grace_period_minutes}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, grace_period_minutes: parseInt(e.target.value) })}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, grace_period_minutes: parseInt(e.target.value) || 0 })}
                     required
                   />
                 </div>
               </div>
 
               <button type="submit" className="btn btn-cyan" style={{ width: '100%', marginTop: '16px', padding: '14px' }}>
-                Save Geofence & Shift Configuration
+                Save Geofence Coordinates & Shift Settings
               </button>
             </form>
           </div>
         )}
       </div>
 
-      {/* MODAL: ADD EMPLOYEE */}
+      {/* MODAL: ADD EMPLOYEE (Step 1 with Automatic Employee ID) */}
       {showAddEmployeeModal && (
         <div className="modal-overlay">
           <div className="modal-content" style={{ padding: '32px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Add New Employee</h3>
-              <button onClick={() => setShowAddEmployeeModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+              <div>
+                <h3 style={{ fontSize: '1.3rem', fontWeight: 800, color: '#0f172a' }}>
+                  Step 1: Add New Employee
+                </h3>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Generates unique Employee ID & creates profile
+                </span>
+              </div>
+              <button
+                onClick={() => {
+                  setShowAddEmployeeModal(false);
+                  setCreatedEmployeeSuccess(null);
+                }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}
+              >
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateEmployee}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            {addEmployeeError && (
+              <div style={{
+                background: 'var(--accent-rose-light)',
+                border: '1px solid var(--accent-rose-border)',
+                color: 'var(--accent-rose)',
+                padding: '12px 16px',
+                borderRadius: '12px',
+                marginBottom: '18px',
+                fontSize: '0.86rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}>
+                <AlertTriangle size={18} />
+                <span>{addEmployeeError}</span>
+              </div>
+            )}
+
+            {/* Success Card after Step 1 is done -> Offers Step 2 (Face Registration) */}
+            {createdEmployeeSuccess ? (
+              <div style={{
+                background: 'var(--accent-green-light)',
+                border: '1.5px solid var(--accent-green-border)',
+                padding: '24px 20px',
+                borderRadius: 'var(--radius-lg)',
+                textAlign: 'center'
+              }}>
+                <div style={{
+                  width: '54px',
+                  height: '54px',
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 12px'
+                }}>
+                  <CheckCircle2 size={32} />
+                </div>
+                <h4 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#065f46', marginBottom: '4px' }}>
+                  Employee Created Successfully!
+                </h4>
+                <p style={{ color: 'var(--text-body)', fontSize: '0.9rem', marginBottom: '16px' }}>
+                  <strong>{createdEmployeeSuccess.full_name}</strong> was registered with unique ID:
+                </p>
+                <div style={{
+                  display: 'inline-block',
+                  background: '#ffffff',
+                  padding: '8px 24px',
+                  borderRadius: 'var(--radius-pill)',
+                  fontWeight: 800,
+                  fontSize: '1.25rem',
+                  fontFamily: 'var(--font-mono)',
+                  color: '#0369a1',
+                  border: '2px solid #bae6fd',
+                  marginBottom: '24px'
+                }}>
+                  {createdEmployeeSuccess.employee_code}
+                </div>
+
+                <div style={{
+                  background: 'rgba(255,255,255,0.7)',
+                  padding: '14px',
+                  borderRadius: '12px',
+                  fontSize: '0.85rem',
+                  color: 'var(--text-muted)',
+                  marginBottom: '20px'
+                }}>
+                  💡 <strong>Step 2 (Face Registration):</strong> Location is not restricted! You can capture their 6 face photos now or do it later from the employee list.
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button
+                    onClick={() => {
+                      setShowAddEmployeeModal(false);
+                      setEnrollTargetEmployee(createdEmployeeSuccess);
+                      setCreatedEmployeeSuccess(null);
+                    }}
+                    className="btn btn-cyan"
+                    style={{ flex: 1, padding: '12px' }}
+                  >
+                    <ScanFace size={18} />
+                    <span>Proceed to Face Scan (Step 2)</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowAddEmployeeModal(false);
+                      setCreatedEmployeeSuccess(null);
+                    }}
+                    className="btn btn-secondary"
+                  >
+                    Done / Enroll Later
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleCreateEmployee}>
+                {/* Auto Generated Employee ID field */}
+                <div className="form-group">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <label className="form-label" style={{ margin: 0 }}>Unique Employee ID</label>
+                    <span style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      color: '#0369a1',
+                      background: '#e0f2fe',
+                      padding: '2px 8px',
+                      borderRadius: '999px'
+                    }}>
+                      ⚡ Auto-Generated
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    className="form-input-pill"
+                    value={newEmployee.employee_code}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, employee_code: e.target.value })}
+                    style={{ background: '#f8fafc', fontWeight: 700, fontFamily: 'var(--font-mono)' }}
+                    required
+                  />
+                </div>
+
                 <div className="form-group">
                   <label className="form-label">Full Name</label>
                   <input
                     type="text"
                     className="form-input-pill"
+                    placeholder="e.g. Gayathri"
                     value={newEmployee.full_name}
                     onChange={(e) => setNewEmployee({ ...newEmployee, full_name: e.target.value })}
                     required
                   />
                 </div>
+
                 <div className="form-group">
-                  <label className="form-label">Employee Code</label>
+                  <label className="form-label">Official Email</label>
                   <input
-                    type="text"
+                    type="email"
                     className="form-input-pill"
-                    placeholder="EMP001"
-                    value={newEmployee.employee_code}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, employee_code: e.target.value })}
+                    placeholder="employee@company.com"
+                    value={newEmployee.email}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, email: e.target.value })}
                     required
                   />
                 </div>
-              </div>
 
-              <div className="form-group">
-                <label className="form-label">Official Email</label>
-                <input
-                  type="email"
-                  className="form-input-pill"
-                  value={newEmployee.email}
-                  onChange={(e) => setNewEmployee({ ...newEmployee, email: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Temporary Password</label>
-                <input
-                  type="password"
-                  className="form-input-pill"
-                  placeholder="Min 6 characters"
-                  value={newEmployee.password}
-                  onChange={(e) => setNewEmployee({ ...newEmployee, password: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div className="form-group">
-                  <label className="form-label">Department</label>
+                  <label className="form-label">Temporary Password</label>
                   <input
-                    type="text"
+                    type="password"
                     className="form-input-pill"
-                    value={newEmployee.department}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, department: e.target.value })}
+                    placeholder="Minimum 6 characters"
+                    value={newEmployee.password}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, password: e.target.value })}
+                    required
                   />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Designation</label>
-                  <input
-                    type="text"
-                    className="form-input-pill"
-                    value={newEmployee.designation}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, designation: e.target.value })}
-                  />
-                </div>
-              </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
-                <button type="button" onClick={() => setShowAddEmployeeModal(false)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-cyan">
-                  Register Employee
-                </button>
-              </div>
-            </form>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Department</label>
+                    <input
+                      type="text"
+                      className="form-input-pill"
+                      value={newEmployee.department}
+                      onChange={(e) => setNewEmployee({ ...newEmployee, department: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Designation</label>
+                    <input
+                      type="text"
+                      className="form-input-pill"
+                      value={newEmployee.designation}
+                      onChange={(e) => setNewEmployee({ ...newEmployee, designation: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddEmployeeModal(false)}
+                    className="btn btn-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-cyan"
+                    disabled={addEmployeeLoading}
+                  >
+                    {addEmployeeLoading ? 'Creating Employee...' : 'Register Employee (Step 1)'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -978,7 +1227,7 @@ export default function OwnerDashboard({ user, onLogout, onOpenKiosk }) {
         </div>
       )}
 
-      {/* MODAL: 6-PHOTO FACE ENROLLMENT */}
+      {/* MODAL: STEP 2 - 6-PHOTO FACE ENROLLMENT (LOCATION INDEPENDENT) */}
       {enrollTargetEmployee && (
         <FaceEnrollmentModal
           employee={enrollTargetEmployee}

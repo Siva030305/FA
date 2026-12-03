@@ -2,8 +2,8 @@ from fastapi import APIRouter, HTTPException, Depends, status
 from pydantic import BaseModel
 from typing import Optional, List
 import datetime
-from app.db.supabase_client import get_supabase_client
-from app.routers.auth import get_current_user, require_founder
+from app.db.supabase_client import get_admin_supabase_client
+from app.routers.auth import require_founder
 
 router = APIRouter(prefix="/api/settings", tags=["Company Settings & Holidays"])
 
@@ -23,44 +23,62 @@ class CreateHolidayRequest(BaseModel):
     title: str
     description: Optional[str] = ""
 
+DEFAULT_SETTINGS = {
+    "company_name": "My Company",
+    "founder_setup_code_hash": "env_managed",
+    "office_name": "Main Workplace",
+    "office_latitude": 12.971598,
+    "office_longitude": 77.594566,
+    "geofence_radius_meters": 100.0,
+    "work_start_time": "09:00:00",
+    "work_end_time": "18:00:00",
+    "grace_period_minutes": 15,
+    "face_match_threshold": 0.40
+}
+
 @router.get("")
 def get_company_settings():
-    """Retrieve current company geofence coordinates and shift timings."""
-    client = get_supabase_client()
+    """Retrieve current company geofence coordinates and shift timings (auto-initializes if missing)."""
+    client = get_admin_supabase_client()
     try:
         res = client.table("company_settings").select("*").limit(1).execute()
         if not res.data:
-            raise HTTPException(status_code=404, detail="Settings not configured")
+            # Auto-insert default settings row
+            insert_res = client.table("company_settings").insert(DEFAULT_SETTINGS).execute()
+            return insert_res.data[0]
         return res.data[0]
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("")
 def update_company_settings(payload: UpdateSettingsRequest, founder: dict = Depends(require_founder)):
-    """Founder updates office geofence location and shift rules."""
-    client = get_supabase_client()
+    """Founder updates office geofence location and shift rules (upsert safe)."""
+    client = get_admin_supabase_client()
     try:
         current_res = client.table("company_settings").select("id").limit(1).execute()
-        if not current_res.data:
-            raise HTTPException(status_code=404, detail="Settings row not found")
-        
-        settings_id = current_res.data[0]["id"]
         update_data = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
         update_data["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
+        if not current_res.data:
+            # If no row exists, insert as new
+            merged = {**DEFAULT_SETTINGS, **update_data}
+            res = client.table("company_settings").insert(merged).execute()
+            return {"message": "Company settings created successfully", "settings": res.data[0]}
+        
+        settings_id = current_res.data[0]["id"]
         res = client.table("company_settings").update(update_data).eq("id", settings_id).execute()
         return {"message": "Company settings updated successfully", "settings": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=f"Failed to update settings: {str(e)}")
 
 # ----------------- Holidays -----------------
 
 @router.get("/holidays")
 def list_holidays():
     """List all scheduled holidays."""
-    client = get_supabase_client()
+    client = get_admin_supabase_client()
     try:
         res = client.table("holidays").select("*").order("holiday_date").execute()
         return res.data
@@ -70,7 +88,7 @@ def list_holidays():
 @router.post("/holidays")
 def add_holiday(payload: CreateHolidayRequest, founder: dict = Depends(require_founder)):
     """Founder adds a holiday to prevent employees from being marked absent."""
-    client = get_supabase_client()
+    client = get_admin_supabase_client()
     try:
         data = {
             "holiday_date": payload.holiday_date.isoformat(),
@@ -86,7 +104,7 @@ def add_holiday(payload: CreateHolidayRequest, founder: dict = Depends(require_f
 @router.delete("/holidays/{holiday_id}")
 def delete_holiday(holiday_id: str, founder: dict = Depends(require_founder)):
     """Founder deletes a scheduled holiday."""
-    client = get_supabase_client()
+    client = get_admin_supabase_client()
     try:
         res = client.table("holidays").delete().eq("id", holiday_id).execute()
         return {"message": "Holiday removed successfully"}

@@ -85,8 +85,7 @@ async def register_employee_faces(
 
     # Update employee profile face_enrolled status
     client.table("profiles").update({
-        "face_enrolled": True,
-        "enrolled_images_count": len(enrolled_embeddings)
+        "face_enrolled": True
     }).eq("id", employee_id).execute()
 
     return {
