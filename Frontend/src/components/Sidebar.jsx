@@ -1,7 +1,8 @@
 import React from 'react';
+import CompanyLogo from './CompanyLogo';
 import {
   Home, Users, FileText, Coffee, Calendar, Settings,
-  ScanFace, LogOut, User, Shield, X
+  ScanFace, LogOut, User, X, Activity, FolderOpen, ClipboardList, Clock
 } from 'lucide-react';
 
 export default function Sidebar({
@@ -12,6 +13,7 @@ export default function Sidebar({
   mobileOpen,
   onCloseMobile,
   companyName,
+  logoUrl,
   user,
   onLogout
 }) {
@@ -26,7 +28,12 @@ export default function Sidebar({
     { id: 'employees', label: 'Employees', icon: Users },
     { section: 'Attendance & Time' },
     { id: 'attendance', label: 'Attendance Log', icon: FileText },
+    { id: 'late-reports', label: 'Late Reports', icon: Clock },
     { id: 'leaves', label: 'Leave Requests', icon: Coffee },
+    { section: 'Work & Records' },
+    { id: 'daily-reports', label: 'Daily Reports', icon: ClipboardList },
+    { id: 'documents', label: 'Documents', icon: FolderOpen },
+    { id: 'activity', label: 'Activity Log', icon: Activity },
     { section: 'Organization' },
     { id: 'holidays', label: 'Holidays', icon: Calendar },
     { id: 'settings', label: 'Settings', icon: Settings },
@@ -37,6 +44,9 @@ export default function Sidebar({
     { id: 'profile', label: 'My Profile', icon: User },
     { id: 'attendance', label: 'Attendance', icon: FileText },
     { id: 'leaves', label: 'Leave Management', icon: Coffee },
+    { section: 'Work & Records' },
+    { id: 'daily-report', label: 'Daily Report', icon: ClipboardList },
+    { id: 'documents', label: 'My Documents', icon: FolderOpen },
   ];
 
   const tabs = isFounder ? founderTabs : employeeTabs;
@@ -53,9 +63,7 @@ export default function Sidebar({
       <aside className={`dashboard-sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
         {/* Logo */}
         <div className="sidebar-logo">
-          <div className="sidebar-logo-icon">
-            <Shield size={18} />
-          </div>
+          <CompanyLogo logoUrl={logoUrl} size={18} />
           <div style={{ overflow: 'hidden' }}>
             <div className="sidebar-logo-text">{companyName || 'HRMS'}</div>
             <div className="sidebar-logo-sub">{isFounder ? 'Admin Portal' : 'Employee Portal'}</div>

@@ -15,6 +15,11 @@ from app.routers.enrollment import router as enrollment_router
 from app.routers.leaves import router as leaves_router
 from app.routers.settings import router as settings_router
 from app.routers.notifications import router as notifications_router
+from app.routers.activity_logs import router as activity_logs_router
+from app.routers.documents import router as documents_router
+from app.routers.daily_reports import router as daily_reports_router
+from app.routers.profile import router as profile_router
+from app.routers.reports import router as reports_router
 from app.services.scheduler_service import start_scheduler, shutdown_scheduler
 
 # Configure logging
@@ -79,6 +84,11 @@ app.include_router(enrollment_router)
 app.include_router(leaves_router)
 app.include_router(settings_router)
 app.include_router(notifications_router)
+app.include_router(activity_logs_router)
+app.include_router(documents_router)
+app.include_router(daily_reports_router)
+app.include_router(profile_router)
+app.include_router(reports_router)
 
 
 @app.get("/")

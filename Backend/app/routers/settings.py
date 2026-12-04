@@ -1,11 +1,23 @@
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends, status, UploadFile, File
 from pydantic import BaseModel
 from typing import Optional, List
 import datetime
+import os
+import uuid
 from app.db.supabase_client import get_admin_supabase_client
 from app.routers.auth import require_founder
+from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/settings", tags=["Company Settings & Holidays"])
+
+LOGO_BUCKET = "company-assets"
+LOGO_MAX_BYTES = 2 * 1024 * 1024  # 2 MB
+LOGO_MIME = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/svg+xml": ".svg",
+}
 
 class UpdateSettingsRequest(BaseModel):
     company_name: Optional[str] = None
@@ -72,6 +84,98 @@ def update_company_settings(payload: UpdateSettingsRequest, founder: dict = Depe
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to update settings: {str(e)}")
+
+# ----------------- White-Label Branding -----------------
+
+@router.post("/logo")
+async def upload_company_logo(file: UploadFile = File(...), founder: dict = Depends(require_founder)):
+    """Founder uploads the company logo (PNG, JPG, or SVG — max 2 MB)."""
+    client = get_admin_supabase_client()
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(contents) > LOGO_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Logo must be 2 MB or smaller")
+
+    mime = (file.content_type or "").lower()
+    if mime not in LOGO_MIME:
+        raise HTTPException(status_code=400, detail="Logo must be a PNG, JPG, or SVG image")
+
+    ext = LOGO_MIME[mime]
+    storage_path = f"logos/logo_{uuid.uuid4().hex}{ext}"
+
+    try:
+        client.storage.from_(LOGO_BUCKET).upload(
+            path=storage_path,
+            file=contents,
+            file_options={"content-type": mime, "upsert": "true"},
+        )
+        public_url = client.storage.from_(LOGO_BUCKET).get_public_url(storage_path)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Logo upload failed. Ensure the '{LOGO_BUCKET}' public bucket exists in Supabase. Error: {str(e)}",
+        )
+
+    try:
+        current = client.table("company_settings").select("id, logo_path").limit(1).execute()
+        update = {
+            "logo_url": public_url,
+            "logo_path": storage_path,
+            "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        if current.data:
+            old_path = current.data[0].get("logo_path")
+            client.table("company_settings").update(update).eq("id", current.data[0]["id"]).execute()
+            if old_path and old_path != storage_path:
+                try:
+                    client.storage.from_(LOGO_BUCKET).remove([old_path])
+                except Exception:
+                    pass
+        else:
+            client.table("company_settings").insert({**DEFAULT_SETTINGS, **update}).execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save logo reference: {str(e)}")
+
+    log_activity(
+        client, founder,
+        action="logo_updated",
+        description="Updated the company logo",
+        entity_type="company_settings",
+    )
+
+    return {"message": "Company logo updated successfully", "logo_url": public_url}
+
+
+@router.delete("/logo")
+def remove_company_logo(founder: dict = Depends(require_founder)):
+    """Founder removes the company logo, reverting to the default mark."""
+    client = get_admin_supabase_client()
+    try:
+        current = client.table("company_settings").select("id, logo_path").limit(1).execute()
+        if not current.data:
+            return {"message": "No logo configured"}
+
+        row = current.data[0]
+        if row.get("logo_path"):
+            try:
+                client.storage.from_(LOGO_BUCKET).remove([row["logo_path"]])
+            except Exception:
+                pass
+
+        client.table("company_settings").update({
+            "logo_url": None,
+            "logo_path": None,
+            "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }).eq("id", row["id"]).execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    log_activity(client, founder, action="logo_removed", description="Removed the company logo",
+                 entity_type="company_settings")
+    return {"message": "Company logo removed"}
+
 
 # ----------------- Holidays -----------------
 

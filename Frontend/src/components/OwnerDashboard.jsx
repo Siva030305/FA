@@ -2,14 +2,34 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Sidebar from './Sidebar';
 import FaceEnrollmentModal from './FaceEnrollmentModal';
+import CompanyLogo from './CompanyLogo';
+import CelebrationsCard from './CelebrationsCard';
+import DocumentsPanel from './DocumentsPanel';
+import ActivityLogsPanel from './ActivityLogsPanel';
+import LateReportsPanel from './LateReportsPanel';
+import { DailyReportsAdmin } from './DailyReportPanel';
 import {
   Users, Calendar, Clock, Settings as SettingsIcon,
   CheckCircle, AlertTriangle, XCircle, UserPlus, ScanFace,
   Plus, Trash2, MapPin, RefreshCw, Sparkles, Shield, Coffee,
-  Check, X, Menu, Radio, CheckCircle2, Bell, ShieldAlert, MapPinOff
+  Check, X, Menu, Radio, CheckCircle2, Bell, ShieldAlert, MapPinOff,
+  Image as ImageIcon, Upload, KeyRound, Loader2, Eye
 } from 'lucide-react';
 
-export default function OwnerDashboard({ user, companyName, onLogout }) {
+const TAB_TITLES = {
+  overview: 'Dashboard',
+  employees: 'Staff Directory',
+  attendance: 'Attendance Log',
+  'late-reports': 'Late Attendance Reports',
+  leaves: 'Leave Requests',
+  'daily-reports': 'Daily Work Reports',
+  documents: 'Document Management',
+  activity: 'Activity Log',
+  holidays: 'Company Holidays',
+  settings: 'Settings',
+};
+
+export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingChange, onLogout }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [employees, setEmployees] = useState([]);
@@ -47,6 +67,14 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
 
   const [gpsDetecting, setGpsDetecting] = useState(false);
   const [toast, setToast] = useState('');
+
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [detailsTarget, setDetailsTarget] = useState(null);
+  const [detailsData, setDetailsData] = useState(null);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -194,6 +222,77 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
     } catch (err) { alert(err.message || 'Error reviewing leave'); }
   };
 
+  const handleLogoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml'].includes(file.type)) {
+      showToast('Logo must be a PNG, JPG, or SVG image');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Logo must be 2 MB or smaller');
+      return;
+    }
+
+    setLogoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await api.uploadLogo(fd);
+      showToast('Company logo updated');
+      onBrandingChange?.({ logo_url: res.logo_url });
+      loadAllData();
+    } catch (err) {
+      showToast(err.message || 'Logo upload failed');
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleLogoRemove = async () => {
+    if (!confirm('Remove the company logo and revert to the default mark?')) return;
+    try {
+      await api.removeLogo();
+      showToast('Company logo removed');
+      onBrandingChange?.({ logo_url: null });
+      loadAllData();
+    } catch (err) {
+      showToast(err.message || 'Could not remove the logo');
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (resetPassword.length < 6) {
+      setResetError('Password must be at least 6 characters');
+      return;
+    }
+    setResetLoading(true);
+    setResetError('');
+    try {
+      await api.resetEmployeePassword(resetTarget.id, resetPassword);
+      showToast(`Password reset for ${resetTarget.full_name}`);
+      setResetTarget(null);
+      setResetPassword('');
+    } catch (err) {
+      setResetError(err.message || 'Password reset failed');
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const openEmployeeDetails = async (emp) => {
+    setDetailsTarget(emp);
+    setDetailsData(null);
+    try {
+      setDetailsData(await api.getEmployeeDetails(emp.id));
+    } catch {
+      setDetailsData({ profile: emp, details: null });
+    }
+  };
+
   const useCurrentLocationForOffice = () => {
     if (!navigator.geolocation) { alert('Geolocation not supported.'); return; }
     setGpsDetecting(true);
@@ -235,7 +334,8 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
         isFounder={true}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
-        companyName={companyName}
+        companyName={companySettings?.company_name || companyName}
+        logoUrl={companySettings?.logo_url || logoUrl}
         user={user}
         onLogout={onLogout}
       />
@@ -249,11 +349,7 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
             </button>
             <div>
               <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--fg)' }}>
-                {activeTab === 'overview' ? 'Dashboard' :
-                 activeTab === 'employees' ? 'Staff Directory' :
-                 activeTab === 'attendance' ? 'Attendance Log' :
-                 activeTab === 'holidays' ? 'Company Holidays' :
-                 activeTab === 'leaves' ? 'Leave Requests' : 'Settings'}
+                {TAB_TITLES[activeTab] || 'Dashboard'}
               </h1>
               <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)' }}>
                 {companySettings?.company_name || companyName || 'HRMS'} &middot; Admin Portal
@@ -366,6 +462,11 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
               </div>
             </div>
 
+            {/* Celebrations */}
+            <div style={{ marginBottom: 24 }}>
+              <CelebrationsCard days={30} />
+            </div>
+
             {/* Recent Activity */}
             <div className="section-card">
               <div className="section-card-header">
@@ -441,6 +542,7 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
                     <th>Department</th>
                     <th>Email</th>
                     <th>Face Status</th>
+                    <th>Profile</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -448,7 +550,7 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
                 <tbody>
                   {employees.length === 0 ? (
                     <tr>
-                      <td colSpan="7" className="empty-state">No employees registered yet.</td>
+                      <td colSpan="8" className="empty-state">No employees registered yet.</td>
                     </tr>
                   ) : (
                     employees.map((emp) => (
@@ -465,15 +567,34 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
                           )}
                         </td>
                         <td>
+                          {emp.profile_completed ? (
+                            <span className="badge badge-present"><CheckCircle size={12} /> Complete</span>
+                          ) : (
+                            <span className="badge badge-leave"><AlertTriangle size={12} /> Pending</span>
+                          )}
+                        </td>
+                        <td>
                           <span className={`badge ${emp.is_active ? 'badge-present' : 'badge-absent'}`}>
                             {emp.is_active ? 'Active' : 'Inactive'}
                           </span>
                         </td>
                         <td>
-                          <button onClick={() => setEnrollTargetEmployee(emp)} className="btn btn-secondary btn-sm">
-                            <ScanFace size={14} />
-                            <span>{emp.face_enrolled ? 'Update Face' : 'Register Face'}</span>
-                          </button>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button onClick={() => setEnrollTargetEmployee(emp)} className="btn btn-secondary btn-sm">
+                              <ScanFace size={14} />
+                              <span>{emp.face_enrolled ? 'Update Face' : 'Register Face'}</span>
+                            </button>
+                            <button onClick={() => openEmployeeDetails(emp)} className="btn btn-secondary btn-sm btn-icon" title="View full profile">
+                              <Eye size={14} />
+                            </button>
+                            <button
+                              onClick={() => { setResetTarget(emp); setResetPassword(''); setResetError(''); }}
+                              className="btn btn-secondary btn-sm btn-icon"
+                              title="Reset password"
+                            >
+                              <KeyRound size={14} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -650,9 +771,99 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
           </div>
         )}
 
+        {/* LATE REPORTS TAB */}
+        {activeTab === 'late-reports' && <LateReportsPanel onToast={showToast} />}
+
+        {/* DAILY REPORTS TAB */}
+        {activeTab === 'daily-reports' && <DailyReportsAdmin />}
+
+        {/* DOCUMENTS TAB */}
+        {activeTab === 'documents' && (
+          <DocumentsPanel isFounder employees={employees} onToast={showToast} />
+        )}
+
+        {/* ACTIVITY LOG TAB */}
+        {activeTab === 'activity' && <ActivityLogsPanel />}
+
         {/* SETTINGS TAB */}
         {activeTab === 'settings' && (
-          <div className="section-card" style={{ maxWidth: 760 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 760 }}>
+          {/* Branding */}
+          <div className="section-card">
+            <div className="section-card-header">
+              <div>
+                <h3 className="section-card-title">Company Branding</h3>
+                <p className="section-card-desc">Your name and logo appear across the portal and login screen</p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 20, flexWrap: 'wrap' }}>
+              <div
+                style={{
+                  width: 88, height: 88, borderRadius: 12, border: '1px dashed var(--border)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  background: 'var(--bg)', flexShrink: 0,
+                }}
+              >
+                {companySettings?.logo_url ? (
+                  <img
+                    src={companySettings.logo_url}
+                    alt="Company logo"
+                    style={{ maxWidth: 72, maxHeight: 72, objectFit: 'contain' }}
+                  />
+                ) : (
+                  <ImageIcon size={28} style={{ color: 'var(--fg-4)' }} />
+                )}
+              </div>
+
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--fg)', marginBottom: 4 }}>
+                  {companySettings?.logo_url ? 'Logo uploaded' : 'No logo uploaded'}
+                </div>
+                <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)', marginBottom: 12 }}>
+                  PNG, JPG, or SVG &middot; max 2 MB &middot; a square image works best
+                </p>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <label className="btn btn-primary btn-sm" style={{ cursor: logoUploading ? 'default' : 'pointer' }}>
+                    {logoUploading ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
+                    <span>{logoUploading ? 'Uploading...' : companySettings?.logo_url ? 'Replace Logo' : 'Upload Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/svg+xml"
+                      onChange={handleLogoUpload}
+                      disabled={logoUploading}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                  {companySettings?.logo_url && (
+                    <button onClick={handleLogoRemove} className="btn btn-secondary btn-sm">
+                      <Trash2 size={14} /> <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <form onSubmit={handleUpdateSettings}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Company Name</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={settingsForm.company_name}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, company_name: e.target.value })}
+                  placeholder="e.g. Acme Technologies Pvt Ltd"
+                  required
+                />
+                <p className="form-hint">Shown in the sidebar, login page, and page titles.</p>
+              </div>
+              <button type="submit" className="btn btn-primary" style={{ marginTop: 16 }}>
+                Save Branding
+              </button>
+            </form>
+          </div>
+
+          <div className="section-card">
             <div className="section-card-header">
               <div>
                 <h3 className="section-card-title">Geofence & Shift Configuration</h3>
@@ -730,6 +941,7 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
                 Save Settings
               </button>
             </form>
+          </div>
           </div>
         )}
       </div>
@@ -859,6 +1071,88 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
         </div>
       )}
 
+      {/* RESET PASSWORD MODAL */}
+      {resetTarget && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <div>
+                <h3 className="modal-title">Reset Password</h3>
+                <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)' }}>
+                  {resetTarget.full_name} &middot; {resetTarget.employee_code}
+                </p>
+              </div>
+              <button onClick={() => setResetTarget(null)} className="btn btn-ghost btn-icon">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="alert alert-info" style={{ marginBottom: 16 }}>
+              <KeyRound size={16} />
+              <span>Share the new password with the employee directly. They can sign in with it immediately.</span>
+            </div>
+
+            {resetError && (
+              <div className="alert alert-error" style={{ marginBottom: 16 }}>
+                <AlertTriangle size={16} /> <span>{resetError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleResetPassword}>
+              <div className="form-group">
+                <label className="form-label">New Password</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Minimum 6 characters"
+                  value={resetPassword}
+                  onChange={(e) => { setResetPassword(e.target.value); setResetError(''); }}
+                  autoFocus
+                  required
+                />
+                <p className="form-hint">Shown as plain text so you can copy it before sharing.</p>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+                <button type="button" onClick={() => setResetTarget(null)} className="btn btn-secondary">Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={resetLoading}>
+                  {resetLoading ? 'Resetting...' : 'Reset Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EMPLOYEE DETAILS MODAL */}
+      {detailsTarget && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: 680, maxHeight: '88vh', overflowY: 'auto' }}>
+            <div className="modal-header">
+              <div>
+                <h3 className="modal-title">{detailsTarget.full_name}</h3>
+                <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)' }}>
+                  {detailsTarget.employee_code} &middot; {detailsTarget.department} &middot; {detailsTarget.designation}
+                </p>
+              </div>
+              <button onClick={() => { setDetailsTarget(null); setDetailsData(null); }} className="btn btn-ghost btn-icon">
+                <X size={18} />
+              </button>
+            </div>
+
+            {!detailsData ? (
+              <div className="empty-state">Loading profile...</div>
+            ) : !detailsData.details ? (
+              <div className="alert alert-warning">
+                <AlertTriangle size={16} />
+                <span>This employee hasn't completed their profile yet. They'll be prompted on their next sign-in.</span>
+              </div>
+            ) : (
+              <DetailsView profile={detailsData.profile} details={detailsData.details} />
+            )}
+          </div>
+        </div>
+      )}
+
       {/* FACE ENROLLMENT MODAL */}
       {enrollTargetEmployee && (
         <FaceEnrollmentModal
@@ -871,6 +1165,76 @@ export default function OwnerDashboard({ user, companyName, onLogout }) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function DetailsView({ profile, details }) {
+  const Section = ({ title, rows }) => {
+    const present = rows.filter(([, v]) => v);
+    if (present.length === 0) return null;
+    return (
+      <div style={{ marginBottom: 20 }}>
+        <h4 style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>
+          {title}
+        </h4>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px 16px' }}>
+          {present.map(([label, value]) => (
+            <div key={label}>
+              <div style={{ fontSize: '0.6875rem', color: 'var(--fg-4)', marginBottom: 1 }}>{label}</div>
+              <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg)', wordBreak: 'break-word' }}>{value}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const addr = (l1, l2, city, state, pin) =>
+    [l1, l2, city, state, pin].filter(Boolean).join(', ');
+
+  return (
+    <div>
+      <Section title="Personal" rows={[
+        ['Date of Birth', profile.date_of_birth],
+        ['Date of Joining', profile.date_of_joining],
+        ['Gender', details.gender],
+        ['Marital Status', details.marital_status],
+        ['Blood Group', details.blood_group],
+        ['Nationality', details.nationality],
+      ]} />
+
+      <Section title="Contact" rows={[
+        ['Work Email', profile.email],
+        ['Personal Email', details.personal_email],
+        ['Mobile', profile.phone],
+        ['Alternate Number', details.alternate_phone],
+      ]} />
+
+      <Section title="Address" rows={[
+        ['Current Address', addr(details.address_line1, details.address_line2, details.city, details.state, details.pincode)],
+        ['Permanent Address', addr(details.permanent_address_line1, details.permanent_address_line2, details.permanent_city, details.permanent_state, details.permanent_pincode)],
+      ]} />
+
+      <Section title="Bank & Tax" rows={[
+        ['Account Holder', details.account_holder_name],
+        ['Account Number', details.bank_account_number],
+        ['IFSC Code', details.bank_ifsc_code],
+        ['Bank', [details.bank_name, details.bank_branch].filter(Boolean).join(' — ')],
+        ['PAN', details.pan_number],
+        ['UPI ID', details.upi_id],
+      ]} />
+
+      <Section title="Family" rows={[
+        ["Father's Name", details.father_name],
+        ["Mother's Name", details.mother_name],
+        ['Spouse', details.spouse_name],
+      ]} />
+
+      <Section title="Emergency Contacts" rows={[
+        ['Primary', [details.emergency_contact_name, details.emergency_contact_relation, details.emergency_contact_phone].filter(Boolean).join(' · ')],
+        ['Secondary', [details.emergency_contact_name_2, details.emergency_contact_relation_2, details.emergency_contact_phone_2].filter(Boolean).join(' · ')],
+      ]} />
     </div>
   );
 }

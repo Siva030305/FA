@@ -4,6 +4,7 @@ import uuid
 from app.db.supabase_client import get_supabase_client
 from app.routers.auth import require_founder
 from app.services.face_service import face_service
+from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/enrollment", tags=["Facial Enrollment"])
 
@@ -87,6 +88,14 @@ async def register_employee_faces(
     client.table("profiles").update({
         "face_enrolled": True
     }).eq("id", employee_id).execute()
+
+    log_activity(
+        client, founder,
+        action="face_enrolled",
+        description=f"Enrolled 6 facial images for {employee.get('full_name')} ({employee.get('employee_code')})",
+        entity_type="employee",
+        entity_id=employee_id,
+    )
 
     return {
         "message": f"Successfully enrolled 6 facial images for {employee.get('full_name')}",

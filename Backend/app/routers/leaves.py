@@ -4,6 +4,7 @@ from typing import Optional, List
 import datetime
 from app.db.supabase_client import get_supabase_client
 from app.routers.auth import get_current_user, require_founder
+from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/leaves", tags=["Leave Management"])
 
@@ -76,6 +77,14 @@ def apply_leave(payload: CreateLeaveRequest, user: dict = Depends(get_current_us
             "status": "pending"
         }
         res = client.table("leave_requests").insert(leave_data).execute()
+        log_activity(
+            client, user,
+            action="leave_requested",
+            description=f"Applied for {days_count} day(s) of {payload.leave_type} leave "
+                        f"({payload.start_date.isoformat()} to {payload.end_date.isoformat()})",
+            entity_type="leave_request",
+            entity_id=res.data[0].get("id"),
+        )
         return {"message": "Leave request submitted successfully", "request": res.data[0]}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -116,6 +125,17 @@ def review_leave(request_id: str, payload: ReviewLeaveRequest, founder: dict = D
                 client.table("leave_balances").update({col_name: new_used}).eq("id", current_bal["id"]).execute()
 
         res = client.table("leave_requests").update(update_data).eq("id", request_id).execute()
+
+        emp = client.table("profiles").select("full_name, employee_code").eq("id", user_id).execute()
+        emp_name = emp.data[0].get("full_name") if emp.data else "employee"
+        log_activity(
+            client, founder,
+            action=f"leave_{payload.status}",
+            description=f"{payload.status.capitalize()} {days} day(s) of {leave_type} leave for {emp_name}",
+            entity_type="leave_request",
+            entity_id=request_id,
+            metadata={"remarks": payload.admin_remarks},
+        )
         return {"message": f"Leave request {payload.status}", "request": res.data[0]}
     except HTTPException:
         raise

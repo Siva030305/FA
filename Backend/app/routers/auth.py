@@ -24,6 +24,13 @@ class ForgotPasswordRequest(BaseModel):
 class UpdatePasswordRequest(BaseModel):
     new_password: str
 
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+class ResetEmployeePasswordRequest(BaseModel):
+    employee_id: str
+    new_password: str
+
 # ----------------- Token Dependency -----------------
 async def get_current_user(authorization: Optional[str] = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
@@ -69,15 +76,23 @@ def check_founder_status():
         res = client.rpc("check_founder_exists").execute()
         founder_exists = bool(res.data)
         
-        # Also fetch company name if exists
+        # Also fetch white-label branding if configured
         company_name = "Face Attendance Portal"
-        settings_res = client.table("company_settings").select("company_name").limit(1).execute()
-        if settings_res.data and len(settings_res.data) > 0:
-            company_name = settings_res.data[0].get("company_name", company_name)
-            
+        logo_url = None
+        try:
+            settings_res = client.table("company_settings").select("company_name, logo_url").limit(1).execute()
+            if settings_res.data and len(settings_res.data) > 0:
+                company_name = settings_res.data[0].get("company_name") or company_name
+                logo_url = settings_res.data[0].get("logo_url")
+        except Exception:
+            settings_res = client.table("company_settings").select("company_name").limit(1).execute()
+            if settings_res.data and len(settings_res.data) > 0:
+                company_name = settings_res.data[0].get("company_name") or company_name
+
         return {
             "founder_exists": founder_exists,
-            "company_name": company_name
+            "company_name": company_name,
+            "logo_url": logo_url
         }
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Database error: {str(e)}")
@@ -210,6 +225,66 @@ def founder_forgot_password(payload: ForgotPasswordRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+@router.post("/refresh")
+def refresh_token(payload: RefreshTokenRequest):
+    """Exchange a valid refresh token for a new access + refresh token pair."""
+    client = get_supabase_client()
+    try:
+        session_res = client.auth.refresh_session(payload.refresh_token)
+        if not session_res or not session_res.session:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
+
+        user_id = session_res.user.id
+        profile_res = client.table("profiles").select("*").eq("id", user_id).single().execute()
+        if not profile_res.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found")
+
+        profile = profile_res.data
+        if not profile.get("is_active", True):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+
+        return {
+            "access_token": session_res.session.access_token,
+            "refresh_token": session_res.session.refresh_token,
+            "user": profile,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Token refresh failed: {str(e)}")
+
+
+@router.post("/reset-employee-password")
+def reset_employee_password(payload: ResetEmployeePasswordRequest, founder: dict = Depends(require_founder)):
+    """Admin resets an employee's password."""
+    client = get_supabase_client()
+    try:
+        if len(payload.new_password) < 6:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 6 characters")
+
+        profile_res = client.table("profiles").select("id, role, full_name, employee_code").eq("id", payload.employee_id).single().execute()
+        if not profile_res.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
+        if profile_res.data.get("role") == "founder":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot reset founder password through this endpoint")
+
+        client.auth.admin.update_user_by_id(payload.employee_id, {"password": payload.new_password})
+
+        from app.services.activity_log_service import log_activity
+        log_activity(
+            client, founder,
+            action="password_reset",
+            description=f"Reset password for {profile_res.data.get('full_name')} ({profile_res.data.get('employee_code')})",
+            entity_type="employee",
+            entity_id=payload.employee_id,
+        )
+        return {"message": "Employee password has been reset successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Password reset failed: {str(e)}")
+
 
 @router.get("/me")
 def get_current_user_profile(user: dict = Depends(get_current_user)):

@@ -397,3 +397,23 @@ textarea.form-input { resize: vertical; min-height: 80px; }
   .stats-grid { grid-template-columns: 1fr; }
   .kiosk-status-row { grid-template-columns: 1fr; }
 }
+
+/* ---- Spinner for inline loading buttons ---- */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 0.7s linear infinite; }
+
+/* ---- select rendered via .form-input ---- */
+select.form-input {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='3'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 34px;
+  cursor: pointer;
+}
+
+/* ---- File input inside .form-input ---- */
+input[type="file"].form-input { cursor: pointer; font-size: 0.8125rem; }
+
+/* ---- Hidden file input wrapped by a label styled as a button ---- */
+label.btn { display: inline-flex; }

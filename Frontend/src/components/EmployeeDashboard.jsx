@@ -1,13 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Sidebar from './Sidebar';
+import DocumentsPanel from './DocumentsPanel';
+import { DailyReportForm } from './DailyReportPanel';
 import {
   Calendar, Clock, CheckCircle, AlertTriangle, XCircle,
   ScanFace, Plus, User, Coffee, Check, X, Menu,
-  Mail, Phone, Building, Briefcase, Hash
+  Mail, Phone, Building, Briefcase, Hash, Pencil
 } from 'lucide-react';
 
-export default function EmployeeDashboard({ user, companyName, onLogout }) {
+const TAB_TITLES = {
+  profile: 'My Profile',
+  attendance: 'Attendance',
+  leaves: 'Leave Management',
+  'daily-report': 'Daily Work Report',
+  documents: 'My Documents',
+};
+
+export default function EmployeeDashboard({ user, companyName, logoUrl, onEditProfile, onLogout }) {
   const [activeTab, setActiveTab] = useState('profile');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [history, setHistory] = useState([]);
@@ -87,6 +97,7 @@ export default function EmployeeDashboard({ user, companyName, onLogout }) {
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         companyName={companyName}
+        logoUrl={logoUrl}
         user={user}
         onLogout={onLogout}
       />
@@ -100,8 +111,7 @@ export default function EmployeeDashboard({ user, companyName, onLogout }) {
             </button>
             <div>
               <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--fg)' }}>
-                {activeTab === 'profile' ? 'My Profile' :
-                 activeTab === 'attendance' ? 'Attendance' : 'Leave Management'}
+                {TAB_TITLES[activeTab] || 'My Portal'}
               </h1>
               <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)' }}>
                 {user?.employee_code || 'EMP'} &middot; {user?.department || 'Staff'}
@@ -139,7 +149,13 @@ export default function EmployeeDashboard({ user, companyName, onLogout }) {
         {activeTab === 'profile' && (
           <div className="section-card">
             <div className="section-card-header">
-              <h3 className="section-card-title">Personal Information</h3>
+              <div>
+                <h3 className="section-card-title">Personal Information</h3>
+                <p className="section-card-desc">Your profile, bank, and emergency contact details</p>
+              </div>
+              <button onClick={onEditProfile} className="btn btn-secondary btn-sm">
+                <Pencil size={14} /> <span>Edit Full Profile</span>
+              </button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 28, paddingBottom: 24, borderBottom: '1px solid var(--border)' }}>
@@ -365,6 +381,14 @@ export default function EmployeeDashboard({ user, companyName, onLogout }) {
               </div>
             </div>
           </div>
+        )}
+
+        {/* DAILY REPORT TAB */}
+        {activeTab === 'daily-report' && <DailyReportForm onToast={showToast} />}
+
+        {/* DOCUMENTS TAB */}
+        {activeTab === 'documents' && (
+          <DocumentsPanel isFounder={false} onToast={showToast} />
         )}
       </div>
 

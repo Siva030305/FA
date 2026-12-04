@@ -5,6 +5,7 @@ import datetime
 import re
 from app.db.supabase_client import get_admin_supabase_client
 from app.routers.auth import require_founder, get_current_user
+from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/employees", tags=["Employee Management"])
 
@@ -124,7 +125,8 @@ def create_employee(payload: CreateEmployeeRequest, founder: dict = Depends(requ
             "designation": payload.designation or "Staff",
             "phone": payload.phone,
             "is_active": True,
-            "face_enrolled": False
+            "face_enrolled": False,
+            "profile_completed": False
         }
         client.table("profiles").insert(profile_data).execute()
 
@@ -137,6 +139,15 @@ def create_employee(payload: CreateEmployeeRequest, founder: dict = Depends(requ
             "sick_leave_total": 6,
             "casual_leave_total": 6
         }).execute()
+
+        log_activity(
+            client, founder,
+            action="employee_created",
+            description=f"Created employee {payload.full_name} ({emp_code})",
+            entity_type="employee",
+            entity_id=user_id,
+            metadata={"department": profile_data["department"], "designation": profile_data["designation"]},
+        )
 
         return {
             "message": f"Employee {payload.full_name} created successfully with ID {emp_code}!",
@@ -178,6 +189,15 @@ def update_employee(employee_id: str, payload: UpdateEmployeeRequest, founder: d
         res = client.table("profiles").update(update_data).eq("id", employee_id).execute()
         if not res.data:
             raise HTTPException(status_code=404, detail="Employee not found")
+
+        log_activity(
+            client, founder,
+            action="employee_updated",
+            description=f"Updated employee {res.data[0].get('full_name')} ({res.data[0].get('employee_code')})",
+            entity_type="employee",
+            entity_id=employee_id,
+            metadata={"changed_fields": list(update_data.keys())},
+        )
         return {"message": "Employee updated successfully", "employee": res.data[0]}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

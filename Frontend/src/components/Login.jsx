@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { api } from '../services/api';
 import { Eye, EyeOff, Mail, Lock, AlertCircle, ScanFace, CheckCircle, Shield, MapPin, Clock, Users, X } from 'lucide-react';
 
-export default function Login({ onLoginSuccess, companyName }) {
+export default function Login({ onLoginSuccess, companyName, logoUrl }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -23,6 +23,7 @@ export default function Login({ onLoginSuccess, companyName }) {
       const res = await api.login({ email, password });
       if (res.access_token) {
         localStorage.setItem('access_token', res.access_token);
+        if (res.refresh_token) localStorage.setItem('refresh_token', res.refresh_token);
         localStorage.setItem('user_profile', JSON.stringify(res.user));
       }
       onLoginSuccess(res.user);
@@ -57,6 +58,17 @@ export default function Login({ onLoginSuccess, companyName }) {
             <Shield size={12} />
             <span>Secure Enterprise Portal</span>
           </div>
+
+          {logoUrl && (
+            <img
+              src={logoUrl}
+              alt=""
+              style={{
+                maxWidth: 108, maxHeight: 72, objectFit: 'contain', display: 'block',
+                marginTop: 24, background: '#fff', borderRadius: 10, padding: 8,
+              }}
+            />
+          )}
 
           <h1 style={{ fontSize: '2.25rem', fontWeight: 800, color: '#fff', marginTop: 20, lineHeight: 1.2 }}>
             {companyName || 'HRMS'}

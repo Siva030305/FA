@@ -5,6 +5,7 @@ import Login from './components/Login';
 import OwnerDashboard from './components/OwnerDashboard';
 import EmployeeDashboard from './components/EmployeeDashboard';
 import AttendanceScanner from './components/AttendanceScanner';
+import ProfileCompletion from './components/ProfileCompletion';
 
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -20,8 +21,10 @@ export default function App() {
   const route = useHashRoute();
   const [founderExists, setFounderExists] = useState(null);
   const [companyName, setCompanyName] = useState('HRMS');
+  const [logoUrl, setLogoUrl] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [editingProfile, setEditingProfile] = useState(false);
 
   const checkStatusAndSession = async () => {
     setLoading(true);
@@ -29,6 +32,7 @@ export default function App() {
       const statusRes = await api.getFounderStatus();
       setFounderExists(statusRes.founder_exists);
       if (statusRes.company_name) setCompanyName(statusRes.company_name);
+      setLogoUrl(statusRes.logo_url || null);
 
       const token = localStorage.getItem('access_token');
       if (token && statusRes.founder_exists) {
@@ -36,7 +40,9 @@ export default function App() {
           const profile = await api.getMe();
           setCurrentUser(profile);
         } catch {
+          // api.getMe() already attempted a silent token refresh — session is dead.
           localStorage.removeItem('access_token');
+          localStorage.removeItem('refresh_token');
           localStorage.removeItem('user_profile');
           setCurrentUser(null);
         }
@@ -52,10 +58,39 @@ export default function App() {
     if (route !== '#/kiosk') checkStatusAndSession();
   }, []);
 
+  // Proactively refresh the access token so sessions stay alive indefinitely.
+  useEffect(() => {
+    if (!currentUser) return;
+    const interval = setInterval(async () => {
+      const refreshToken = localStorage.getItem('refresh_token');
+      if (!refreshToken) return;
+      try {
+        const res = await api.refreshToken(refreshToken);
+        localStorage.setItem('access_token', res.access_token);
+        localStorage.setItem('refresh_token', res.refresh_token);
+        localStorage.setItem('user_profile', JSON.stringify(res.user));
+      } catch {
+        // Leave the session alone; the 401 interceptor handles hard expiry.
+      }
+    }, 30 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [currentUser]);
+
   const handleLogout = () => {
     localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
     localStorage.removeItem('user_profile');
     setCurrentUser(null);
+    setEditingProfile(false);
+  };
+
+  const handleProfileSaved = async () => {
+    setEditingProfile(false);
+    try {
+      setCurrentUser(await api.getMe());
+    } catch {
+      setCurrentUser((u) => (u ? { ...u, profile_completed: true } : u));
+    }
   };
 
   if (route === '#/kiosk') {
@@ -77,12 +112,47 @@ export default function App() {
   }
 
   if (currentUser?.role === 'founder') {
-    return <OwnerDashboard user={currentUser} companyName={companyName} onLogout={handleLogout} />;
+    return (
+      <OwnerDashboard
+        user={currentUser}
+        companyName={companyName}
+        logoUrl={logoUrl}
+        onBrandingChange={({ logo_url }) => setLogoUrl(logo_url)}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   if (currentUser?.role === 'employee') {
-    return <EmployeeDashboard user={currentUser} companyName={companyName} onLogout={handleLogout} />;
+    // First-time login: employees must fill in their details before using the portal.
+    if (!currentUser.profile_completed || editingProfile) {
+      return (
+        <ProfileCompletion
+          user={currentUser}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          onComplete={handleProfileSaved}
+          onLogout={handleLogout}
+        />
+      );
+    }
+
+    return (
+      <EmployeeDashboard
+        user={currentUser}
+        companyName={companyName}
+        logoUrl={logoUrl}
+        onEditProfile={() => setEditingProfile(true)}
+        onLogout={handleLogout}
+      />
+    );
   }
 
-  return <Login companyName={companyName} onLoginSuccess={(user) => setCurrentUser(user)} />;
+  return (
+    <Login
+      companyName={companyName}
+      logoUrl={logoUrl}
+      onLoginSuccess={(user) => setCurrentUser(user)}
+    />
+  );
 }

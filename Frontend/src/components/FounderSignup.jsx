@@ -33,6 +33,7 @@ export default function FounderSignup({ onSignupSuccess }) {
       setSuccess('Admin account created successfully! Initializing workspace...');
       if (res.access_token) {
         localStorage.setItem('access_token', res.access_token);
+        if (res.refresh_token) localStorage.setItem('refresh_token', res.refresh_token);
         localStorage.setItem('user_profile', JSON.stringify(res.user));
       }
       setTimeout(() => onSignupSuccess(res.user), 1200);
