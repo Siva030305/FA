@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Optional
 from app.db.supabase_client import get_admin_supabase_client
-from app.routers.auth import require_founder
+from app.routers.auth import require_hr
 
 router = APIRouter(prefix="/api/activity-logs", tags=["Activity Logs"])
 
@@ -12,7 +12,7 @@ def list_activity_logs(
     offset: int = 0,
     action: Optional[str] = None,
     actor_id: Optional[str] = None,
-    founder: dict = Depends(require_founder),
+    founder: dict = Depends(require_hr),
 ):
     """Founder views the audit trail, newest first."""
     client = get_admin_supabase_client()

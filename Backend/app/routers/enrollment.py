@@ -2,8 +2,8 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, s
 from typing import List, Optional
 import uuid
 from app.db.supabase_client import get_supabase_client
-from app.routers.auth import require_founder
-from app.services.face_service import face_service
+from app.routers.auth import require_hr
+from app.services.face_service import face_service, FaceEngineUnavailable
 from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/enrollment", tags=["Facial Enrollment"])
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/enrollment", tags=["Facial Enrollment"])
 async def register_employee_faces(
     employee_id: str = Form(...),
     images: List[UploadFile] = File(...),
-    founder: dict = Depends(require_founder)
+    founder: dict = Depends(require_hr)
 ):
     """
     Founder registers 6 face sample images for an employee.
@@ -42,6 +42,8 @@ async def register_employee_faces(
         
         try:
             result = face_service.process_image(file_bytes)
+        except FaceEngineUnavailable as e:
+            raise HTTPException(status_code=503, detail=f"Face recognition engine unavailable: {e}")
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Image {idx+1} ({pose_label}) error: {str(e)}")
 
@@ -104,7 +106,7 @@ async def register_employee_faces(
     }
 
 @router.get("/status/{employee_id}")
-def check_enrollment_status(employee_id: str, founder: dict = Depends(require_founder)):
+def check_enrollment_status(employee_id: str, founder: dict = Depends(require_hr)):
     """Check how many embeddings are enrolled for an employee."""
     client = get_supabase_client()
     res = client.table("face_embeddings").select("id, quality_score, is_primary, created_at").eq("user_id", employee_id).execute()

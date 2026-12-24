@@ -3,7 +3,7 @@ from typing import Optional
 import datetime
 from collections import defaultdict
 from app.db.supabase_client import get_admin_supabase_client
-from app.routers.auth import require_founder, get_current_user
+from app.routers.auth import require_hr, get_current_user
 
 router = APIRouter(prefix="/api/reports", tags=["Reports & Analytics"])
 
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/reports", tags=["Reports & Analytics"])
 def late_attendance_report(
     start_date: Optional[datetime.date] = None,
     end_date: Optional[datetime.date] = None,
-    founder: dict = Depends(require_founder),
+    founder: dict = Depends(require_hr),
 ):
     """
     Late attendance analytics: per-employee totals, day-by-day records,
@@ -20,7 +20,8 @@ def late_attendance_report(
     """
     client = get_admin_supabase_client()
 
-    today = datetime.date.today()
+    from app.services.hr_common import local_today, get_settings
+    today = local_today(get_settings(client))
     end = end_date or today
     start = start_date or end.replace(day=1)
 
@@ -39,14 +40,14 @@ def late_attendance_report(
         summary = []
 
     try:
-        records_res = client.table("attendance").select(
+        from app.services.hr_common import fetch_all
+        late_records = fetch_all(lambda: client.table("attendance").select(
             "id, user_id, attendance_date, status, check_in_time, is_inside_geofence, "
             "distance_from_office_meters, remarks, "
             "profiles:user_id(full_name, employee_code, department, designation)"
         ).gte("attendance_date", start.isoformat()).lte(
             "attendance_date", end.isoformat()
-        ).eq("status", "late").order("attendance_date", desc=True).execute()
-        late_records = records_res.data or []
+        ).eq("status", "late").order("attendance_date", desc=True).order("id"))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to load attendance records: {str(e)}")
 
@@ -112,7 +113,8 @@ def _celebrations_fallback(client, days: int):
     except Exception:
         return []
 
-    today = datetime.date.today()
+    from app.services.hr_common import local_today, get_settings
+    today = local_today(get_settings(client))
     out = []
 
     def next_occurrence(original: datetime.date):

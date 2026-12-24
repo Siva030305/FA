@@ -3,7 +3,7 @@ from typing import Optional
 import uuid
 import os
 from app.db.supabase_client import get_admin_supabase_client
-from app.routers.auth import get_current_user, require_founder
+from app.routers.auth import get_current_user, require_hr, is_hr
 from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/documents", tags=["Document Management"])
@@ -40,7 +40,7 @@ def list_documents(employee_id: Optional[str] = None, user: dict = Depends(get_c
     client = get_admin_supabase_client()
 
     target_id = employee_id or user["id"]
-    if user["role"] != "founder" and target_id != user["id"]:
+    if not is_hr(user) and target_id != user["id"]:
         raise HTTPException(status_code=403, detail="You can only view your own documents")
 
     try:
@@ -48,7 +48,7 @@ def list_documents(employee_id: Optional[str] = None, user: dict = Depends(get_c
             "*, profiles:user_id(full_name, employee_code)"
         )
         # A founder omitting employee_id gets the whole company's documents.
-        if not (user["role"] == "founder" and employee_id is None):
+        if not (is_hr(user) and employee_id is None):
             query = query.eq("user_id", target_id)
 
         res = query.order("created_at", desc=True).execute()
@@ -72,7 +72,7 @@ async def upload_document(
     client = get_admin_supabase_client()
 
     target_id = employee_id or user["id"]
-    if user["role"] != "founder" and target_id != user["id"]:
+    if not is_hr(user) and target_id != user["id"]:
         raise HTTPException(status_code=403, detail="You can only upload documents to your own profile")
 
     if document_type not in DOCUMENT_TYPES:
@@ -151,7 +151,7 @@ def get_download_url(document_id: str, user: dict = Depends(get_current_user)):
     doc = res.data
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    if user["role"] != "founder" and doc["user_id"] != user["id"]:
+    if not is_hr(user) and doc["user_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="You can only download your own documents")
 
     try:
@@ -165,7 +165,7 @@ def get_download_url(document_id: str, user: dict = Depends(get_current_user)):
 
 
 @router.delete("/{document_id}")
-def delete_document(document_id: str, founder: dict = Depends(require_founder)):
+def delete_document(document_id: str, founder: dict = Depends(require_hr)):
     """Founder deletes a document from both storage and the table."""
     client = get_admin_supabase_client()
     try:

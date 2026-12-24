@@ -2,8 +2,66 @@ import React from 'react';
 import CompanyLogo from './CompanyLogo';
 import {
   Home, Users, FileText, Coffee, Calendar, Settings,
-  ScanFace, LogOut, User, X, Activity, FolderOpen, ClipboardList, Clock
+  ScanFace, LogOut, User, X, Activity, FolderOpen, ClipboardList, Clock,
+  Wallet, BookOpen, Star, Edit3, UsersRound, Contact, KeyRound
 } from 'lucide-react';
+
+const ROLE_SUB = { founder: 'Admin Portal', hr: 'HR Portal', manager: 'Manager Portal', employee: 'Employee Portal' };
+const ROLE_NAME = { founder: 'Administrator', hr: 'HR', manager: 'Manager', employee: 'Employee' };
+
+function adminTabs(role) {
+  return [
+    { section: 'Main' },
+    { id: 'overview', label: 'Dashboard', icon: Home },
+    { id: 'employees', label: 'Employees', icon: Users },
+    { section: 'Attendance & Time' },
+    { id: 'attendance', label: 'Attendance Log', icon: FileText },
+    { id: 'corrections', label: 'Corrections', icon: Edit3 },
+    { id: 'late-reports', label: 'Late Reports', icon: Clock },
+    { id: 'leaves', label: 'Leave Requests', icon: Coffee },
+    { section: 'People' },
+    { id: 'payroll', label: 'Payroll', icon: Wallet },
+    { id: 'reviews', label: 'Performance', icon: Star },
+    { id: 'policies', label: 'Policies', icon: BookOpen },
+    { section: 'Work & Records' },
+    { id: 'daily-reports', label: 'Daily Reports', icon: ClipboardList },
+    { id: 'documents', label: 'Documents', icon: FolderOpen },
+    { id: 'activity', label: 'Activity Log', icon: Activity },
+    { section: 'Organization' },
+    { id: 'holidays', label: 'Holidays', icon: Calendar },
+    ...(role === 'founder' ? [{ id: 'settings', label: 'Settings', icon: Settings }] : []),
+    ...(role === 'hr' ? [
+      { section: 'My Self-Service' },
+      { id: 'my-attendance', label: 'My Attendance', icon: FileText },
+      { id: 'my-leaves', label: 'My Leave', icon: Coffee },
+      { id: 'my-payslips', label: 'My Payslips', icon: Wallet },
+    ] : []),
+  ];
+}
+
+function staffTabs(role) {
+  return [
+    { section: 'My Portal' },
+    { id: 'profile', label: 'My Profile', icon: User },
+    { id: 'attendance', label: 'Attendance', icon: FileText },
+    { id: 'leaves', label: 'Leave', icon: Coffee },
+    { id: 'payslips', label: 'Payslips', icon: Wallet },
+    ...(role === 'manager' ? [
+      { section: 'My Team' },
+      { id: 'team', label: 'Team Today', icon: UsersRound },
+      { id: 'approvals', label: 'Approvals', icon: Coffee },
+      { id: 'team-reports', label: 'Team Daily Reports', icon: ClipboardList },
+    ] : []),
+    { section: 'Work & Records' },
+    { id: 'daily-report', label: 'Daily Report', icon: ClipboardList },
+    { id: 'reviews', label: 'Performance', icon: Star },
+    { id: 'documents', label: 'My Documents', icon: FolderOpen },
+    { section: 'Company' },
+    { id: 'policies', label: 'Policies', icon: BookOpen },
+    { id: 'holidays', label: 'Holidays', icon: Calendar },
+    { id: 'directory', label: 'Directory', icon: Contact },
+  ];
+}
 
 export default function Sidebar({
   activeTab,
@@ -15,41 +73,17 @@ export default function Sidebar({
   companyName,
   logoUrl,
   user,
-  onLogout
+  onLogout,
+  onChangePassword,
+  badges = {},
 }) {
   const handleNav = (tabId) => {
     onSelectTab(tabId);
     if (onCloseMobile) onCloseMobile();
   };
 
-  const founderTabs = [
-    { section: 'Main' },
-    { id: 'overview', label: 'Dashboard', icon: Home },
-    { id: 'employees', label: 'Employees', icon: Users },
-    { section: 'Attendance & Time' },
-    { id: 'attendance', label: 'Attendance Log', icon: FileText },
-    { id: 'late-reports', label: 'Late Reports', icon: Clock },
-    { id: 'leaves', label: 'Leave Requests', icon: Coffee },
-    { section: 'Work & Records' },
-    { id: 'daily-reports', label: 'Daily Reports', icon: ClipboardList },
-    { id: 'documents', label: 'Documents', icon: FolderOpen },
-    { id: 'activity', label: 'Activity Log', icon: Activity },
-    { section: 'Organization' },
-    { id: 'holidays', label: 'Holidays', icon: Calendar },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ];
-
-  const employeeTabs = [
-    { section: 'My Portal' },
-    { id: 'profile', label: 'My Profile', icon: User },
-    { id: 'attendance', label: 'Attendance', icon: FileText },
-    { id: 'leaves', label: 'Leave Management', icon: Coffee },
-    { section: 'Work & Records' },
-    { id: 'daily-report', label: 'Daily Report', icon: ClipboardList },
-    { id: 'documents', label: 'My Documents', icon: FolderOpen },
-  ];
-
-  const tabs = isFounder ? founderTabs : employeeTabs;
+  const role = user?.role || (isFounder ? 'founder' : 'employee');
+  const tabs = ['founder', 'hr'].includes(role) ? adminTabs(role) : staffTabs(role);
 
   return (
     <>
@@ -66,7 +100,7 @@ export default function Sidebar({
           <CompanyLogo logoUrl={logoUrl} size={18} />
           <div style={{ overflow: 'hidden' }}>
             <div className="sidebar-logo-text">{companyName || 'HRMS'}</div>
-            <div className="sidebar-logo-sub">{isFounder ? 'Admin Portal' : 'Employee Portal'}</div>
+            <div className="sidebar-logo-sub">{ROLE_SUB[role] || 'Portal'}</div>
           </div>
           {mobileOpen && (
             <button onClick={onCloseMobile} className="btn btn-ghost btn-icon" style={{ marginLeft: 'auto', color: 'var(--sidebar-text)' }}>
@@ -90,6 +124,11 @@ export default function Sidebar({
               >
                 <Icon size={16} />
                 <span>{item.label}</span>
+                {badges[item.id] > 0 && (
+                  <span style={{ marginLeft: 'auto', minWidth: 18, height: 18, padding: '0 5px', borderRadius: 9, background: 'var(--red)', color: '#fff', fontSize: '0.625rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {badges[item.id] > 9 ? '9+' : badges[item.id]}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -117,9 +156,14 @@ export default function Sidebar({
                 {user?.full_name || 'User'}
               </div>
               <div style={{ fontSize: '0.6875rem', color: 'var(--sidebar-muted)' }}>
-                {isFounder ? 'Administrator' : user?.employee_code || 'Employee'}
+                {ROLE_NAME[role]}{user?.employee_code ? ` · ${user.employee_code}` : ''}
               </div>
             </div>
+            {onChangePassword && (
+              <button onClick={onChangePassword} className="btn btn-ghost btn-icon" title="Change password" style={{ color: 'var(--sidebar-text)', flexShrink: 0 }}>
+                <KeyRound size={15} />
+              </button>
+            )}
             <button
               onClick={onLogout}
               className="btn btn-ghost btn-icon"

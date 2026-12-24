@@ -8,3 +8,6 @@ __pycache__/
 # Environment variables
 .env
 .env.*
+
+# Face-embedding backups written by scripts/reembed_faces.py (biometric data)
+backups/

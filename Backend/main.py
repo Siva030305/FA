@@ -20,7 +20,13 @@ from app.routers.documents import router as documents_router
 from app.routers.daily_reports import router as daily_reports_router
 from app.routers.profile import router as profile_router
 from app.routers.reports import router as reports_router
+from app.routers.user_notifications import router as user_notifications_router
+from app.routers.corrections import router as corrections_router
+from app.routers.policies import router as policies_router
+from app.routers.reviews import router as reviews_router
+from app.routers.payroll import router as payroll_router
 from app.services.scheduler_service import start_scheduler, shutdown_scheduler
+from app.services.face_service import face_service
 
 # Configure logging
 logging.basicConfig(
@@ -89,6 +95,11 @@ app.include_router(documents_router)
 app.include_router(daily_reports_router)
 app.include_router(profile_router)
 app.include_router(reports_router)
+app.include_router(user_notifications_router)
+app.include_router(corrections_router)
+app.include_router(policies_router)
+app.include_router(reviews_router)
+app.include_router(payroll_router)
 
 
 @app.get("/")
@@ -97,8 +108,7 @@ def root():
         "service": "AI Face Attendance System API",
         "status": "online",
         "models": {
-            "detection": "SCRFD / antelopev2",
-            "recognition": "GLinT360K 512D",
+            "face_engine": face_service.describe(),
             "security": "Multi-Signal Anti-Spoofing",
             "geofencing": "Enabled (soft — notifications)"
         }
@@ -106,7 +116,8 @@ def root():
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "healthy"}
+    engine = face_service.describe()
+    return {"status": "healthy" if engine["loaded"] else "degraded", "face_engine": engine}
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=settings.PORT, reload=settings.DEBUG)

@@ -136,11 +136,11 @@ export default function AttendanceScanner({ standalone, currentUser, onBack }) {
 
         {/* Result */}
         {result && (
-          <div className={`alert ${result.is_late ? 'alert-warning' : 'alert-success'}`} style={{ marginTop: 16, marginBottom: 0, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+          <div className={`alert ${result.is_late && result.action !== 'check_out' ? 'alert-warning' : 'alert-success'}`} style={{ marginTop: 16, marginBottom: 0, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <CheckCircle size={18} />
               <strong style={{ fontSize: '0.9375rem' }}>{result.message}</strong>
-              <span className={`badge ${result.is_late ? 'badge-late' : 'badge-present'}`} style={{ marginLeft: 'auto' }}>{result.status}</span>
+              <span className={`badge ${result.action === 'check_out' ? 'badge-on' : result.is_late ? 'badge-late' : 'badge-present'}`} style={{ marginLeft: 'auto' }}>{result.action === 'check_out' ? 'checked out' : result.status}</span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, fontSize: '0.8125rem' }}>
               <div><strong>Name:</strong> {result.employee?.full_name || 'Verified'} ({result.employee?.employee_code || '—'})</div>

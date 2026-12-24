@@ -63,8 +63,51 @@ async def get_current_user(authorization: Optional[str] = Header(None)):
 
 async def require_founder(current_user: dict = Depends(get_current_user)):
     if current_user.get("role") != "founder":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Founder privileges required.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Admin privileges required.")
     return current_user
+
+
+# Roles: founder (admin) > hr > manager > employee. HR, managers and employees are all staff:
+# they check in, take leave and get paid. Admin and HR run the organisation; managers
+# approve requests for the people who report to them.
+STAFF_ROLES = ("employee", "manager", "hr")
+HR_ROLES = ("founder", "hr")
+APPROVER_ROLES = ("founder", "hr", "manager")
+
+
+def is_hr(user: dict) -> bool:
+    return user.get("role") in HR_ROLES
+
+
+async def require_hr(current_user: dict = Depends(get_current_user)):
+    if not is_hr(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. HR or Admin privileges required.")
+    return current_user
+
+
+async def require_approver(current_user: dict = Depends(get_current_user)):
+    if current_user.get("role") not in APPROVER_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied. Manager, HR or Admin privileges required.")
+    return current_user
+
+
+def can_manage(user: dict, employee: dict) -> bool:
+    """Admin/HR manage everyone; a manager manages their direct reports (never themself)."""
+    if is_hr(user):
+        return True
+    return user.get("role") == "manager" and employee.get("manager_id") == user["id"] and employee.get("id") != user["id"]
+
+
+def team_ids(client, manager_id: str) -> list:
+    res = client.table("profiles").select("id").eq("manager_id", manager_id).execute()
+    return [r["id"] for r in res.data or []]
+
+
+def _profile(user_id: str) -> dict:
+    """Fetch a profile with a fresh service-role client. A client that has just signed a
+    user in sends that user's token on later queries, which makes them subject to RLS."""
+    res = get_supabase_client().table("profiles").select("*").eq("id", user_id).execute()
+    return res.data[0] if res.data else None
 
 # ----------------- Endpoints -----------------
 
@@ -178,13 +221,9 @@ def login(payload: LoginRequest):
         if not auth_res.session or not auth_res.user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
         
-        user_id = auth_res.user.id
-        profile_res = client.table("profiles").select("*").eq("id", user_id).single().execute()
-        
-        if not profile_res.data:
+        profile = _profile(auth_res.user.id)
+        if not profile:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found in database")
-        
-        profile = profile_res.data
         if not profile.get("is_active", True):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated. Contact the administrator.")
         
@@ -235,12 +274,9 @@ def refresh_token(payload: RefreshTokenRequest):
         if not session_res or not session_res.session:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
 
-        user_id = session_res.user.id
-        profile_res = client.table("profiles").select("*").eq("id", user_id).single().execute()
-        if not profile_res.data:
+        profile = _profile(session_res.user.id)
+        if not profile:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found")
-
-        profile = profile_res.data
         if not profile.get("is_active", True):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
 
@@ -256,7 +292,7 @@ def refresh_token(payload: RefreshTokenRequest):
 
 
 @router.post("/reset-employee-password")
-def reset_employee_password(payload: ResetEmployeePasswordRequest, founder: dict = Depends(require_founder)):
+def reset_employee_password(payload: ResetEmployeePasswordRequest, founder: dict = Depends(require_hr)):
     """Admin resets an employee's password."""
     client = get_supabase_client()
     try:
@@ -290,3 +326,30 @@ def reset_employee_password(payload: ResetEmployeePasswordRequest, founder: dict
 def get_current_user_profile(user: dict = Depends(get_current_user)):
     """Returns the authenticated user's profile and active role."""
     return user
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/change-password")
+def change_own_password(payload: ChangePasswordRequest, user: dict = Depends(get_current_user)):
+    """Any signed-in user changes their own password after re-entering the current one."""
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=400, detail="New password must differ from the current one")
+    try:
+        get_supabase_client().auth.sign_in_with_password({"email": user["email"], "password": payload.current_password})
+    except Exception:
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    try:
+        get_supabase_client().auth.admin.update_user_by_id(user["id"], {"password": payload.new_password})
+        get_supabase_client().table("profiles").update({"must_change_password": False}).eq("id", user["id"]).execute()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Password change failed: {e}")
+    from app.services.activity_log_service import log_activity
+    log_activity(get_supabase_client(), user, action="password_changed",
+                 description=f"{user.get('full_name')} changed their password", entity_type="profile", entity_id=user["id"])
+    return {"message": "Password changed successfully"}

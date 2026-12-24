@@ -2,18 +2,27 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Sidebar from './Sidebar';
 import FaceEnrollmentModal from './FaceEnrollmentModal';
+import LogoCropModal from './LogoCropModal';
 import CompanyLogo from './CompanyLogo';
 import CelebrationsCard from './CelebrationsCard';
 import DocumentsPanel from './DocumentsPanel';
 import ActivityLogsPanel from './ActivityLogsPanel';
 import LateReportsPanel from './LateReportsPanel';
 import { DailyReportsAdmin } from './DailyReportPanel';
+import { MyLeaves, LeaveApprovals } from './hr/LeavesPanel';
+import { MyAttendance, CorrectionApprovals } from './hr/AttendancePanels';
+import PoliciesPanel from './hr/PoliciesPanel';
+import ReviewsPanel from './hr/ReviewsPanel';
+import { PayrollAdmin, MyPayslips } from './hr/PayrollPanels';
+import { UserNotificationBell, ChangePasswordScreen } from './hr/MiscPanels';
+import { EditEmployeeModal, BulkImportModal, RoleManagerFields, WorkPolicySettings } from './hr/AdminModals';
+import { ROLE_LABEL, fmtTime, fmtMinutes, workedMinutes } from './hr/common';
 import {
   Users, Calendar, Clock, Settings as SettingsIcon,
   CheckCircle, AlertTriangle, XCircle, UserPlus, ScanFace,
   Plus, Trash2, MapPin, RefreshCw, Sparkles, Shield, Coffee,
   Check, X, Menu, Radio, CheckCircle2, Bell, ShieldAlert, MapPinOff,
-  Image as ImageIcon, Upload, KeyRound, Loader2, Eye
+  Image as ImageIcon, Upload, KeyRound, Loader2, Eye, Pencil, FileSpreadsheet
 } from 'lucide-react';
 
 const TAB_TITLES = {
@@ -27,9 +36,22 @@ const TAB_TITLES = {
   activity: 'Activity Log',
   holidays: 'Company Holidays',
   settings: 'Settings',
+  corrections: 'Attendance Corrections',
+  payroll: 'Payroll',
+  reviews: 'Performance Reviews',
+  policies: 'Company Policies',
+  'my-attendance': 'My Attendance',
+  'my-leaves': 'My Leave',
+  'my-payslips': 'My Payslips',
 };
+const LINK_MAP = { leaves: 'leaves', corrections: 'corrections', payslips: 'my-payslips', policies: 'policies', reviews: 'reviews', attendance: 'my-attendance' };
 
 export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingChange, onLogout }) {
+  const isAdmin = user?.role === 'founder';
+  const [editTarget, setEditTarget] = useState(null);
+  const [showImport, setShowImport] = useState(false);
+  const [showPwd, setShowPwd] = useState(false);
+  const [pendingCorrections, setPendingCorrections] = useState(0);
   const [activeTab, setActiveTab] = useState('overview');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [employees, setEmployees] = useState([]);
@@ -51,6 +73,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
   const [newEmployee, setNewEmployee] = useState({
     full_name: '', email: '', password: '', employee_code: '',
     department: 'Engineering', designation: 'Developer', phone: '',
+    role: 'employee', manager_id: '', date_of_joining: '', date_of_birth: '',
   });
   const [addEmployeeLoading, setAddEmployeeLoading] = useState(false);
   const [addEmployeeError, setAddEmployeeError] = useState('');
@@ -69,6 +92,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
   const [toast, setToast] = useState('');
 
   const [logoUploading, setLogoUploading] = useState(false);
+  const [cropLogoUrl, setCropLogoUrl] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
   const [resetPassword, setResetPassword] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
@@ -84,13 +108,15 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [empData, attData, holData, setts, lvs] = await Promise.all([
+      const [empData, attData, holData, setts, lvs, corr] = await Promise.all([
         api.getEmployees().catch(() => []),
-        api.getTodayAttendance().catch(() => []),
+        api.getTodayAttendance('all').catch(() => []),
         api.getHolidays().catch(() => []),
         api.getSettings().catch(() => null),
-        api.getLeaveRequests().catch(() => []),
+        api.getLeaveRequests('all').catch(() => []),
+        api.getCorrections('all', 'pending').catch(() => []),
       ]);
+      setPendingCorrections((corr || []).length);
       setEmployees(empData || []);
       setAttendanceToday(attData || []);
       setHolidays(holData || []);
@@ -166,7 +192,9 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
     setAddEmployeeLoading(true);
     setAddEmployeeError('');
     try {
-      const res = await api.createEmployee(newEmployee);
+      const payload = { ...newEmployee };
+      ['manager_id', 'date_of_joining', 'date_of_birth', 'phone'].forEach((k) => { if (!payload[k]) payload[k] = null; });
+      const res = await api.createEmployee(payload);
       setCreatedEmployeeSuccess(res.employee);
       showToast(`Employee ${res.employee.full_name} created with ID ${res.employee.employee_code}!`);
       loadAllData();
@@ -214,35 +242,44 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
     } catch (err) { alert(err.message || 'Error executing routine'); }
   };
 
-  const handleReviewLeave = async (id, status) => {
-    try {
-      await api.reviewLeave(id, { status });
-      showToast(`Leave request ${status}`);
-      loadAllData();
-    } catch (err) { alert(err.message || 'Error reviewing leave'); }
-  };
-
-  const handleLogoUpload = async (e) => {
+  const handleLogoUpload = (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml'].includes(file.type)) {
-      showToast('Logo must be a PNG, JPG, or SVG image');
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (PNG, JPG, WEBP, SVG, etc.)');
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      showToast('Logo must be 2 MB or smaller');
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Please choose an image smaller than 10 MB');
+      return;
+    }
+
+    if (cropLogoUrl) URL.revokeObjectURL(cropLogoUrl);
+    setCropLogoUrl(URL.createObjectURL(file));
+  };
+
+  const handleCropCancel = () => {
+    if (cropLogoUrl) URL.revokeObjectURL(cropLogoUrl);
+    setCropLogoUrl(null);
+  };
+
+  const handleCropConfirm = async (croppedBlob) => {
+    if (croppedBlob.size > 2 * 1024 * 1024) {
+      showToast('Cropped logo exceeds 2 MB. Try zooming in or choosing a smaller image.');
       return;
     }
 
     setLogoUploading(true);
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', new File([croppedBlob], 'company-logo.png', { type: 'image/png' }));
       const res = await api.uploadLogo(fd);
       showToast('Company logo updated');
       onBrandingChange?.({ logo_url: res.logo_url });
+      if (cropLogoUrl) URL.revokeObjectURL(cropLogoUrl);
+      setCropLogoUrl(null);
       loadAllData();
     } catch (err) {
       showToast(err.message || 'Logo upload failed');
@@ -338,6 +375,8 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
         logoUrl={companySettings?.logo_url || logoUrl}
         user={user}
         onLogout={onLogout}
+        onChangePassword={() => setShowPwd(true)}
+        badges={{ leaves: pendingLeaves, corrections: pendingCorrections }}
       />
 
       <div className="dashboard-main">
@@ -352,7 +391,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                 {TAB_TITLES[activeTab] || 'Dashboard'}
               </h1>
               <p style={{ fontSize: '0.75rem', color: 'var(--fg-3)' }}>
-                {companySettings?.company_name || companyName || 'HRMS'} &middot; Admin Portal
+                {companySettings?.company_name || companyName || 'HRMS'} &middot; {isAdmin ? 'Admin' : 'HR'} Portal
               </p>
             </div>
           </div>
@@ -360,9 +399,10 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
             <button onClick={loadAllData} className="btn btn-ghost btn-icon" title="Refresh data">
               <RefreshCw size={16} />
             </button>
+            <UserNotificationBell onNavigate={(t) => setActiveTab(LINK_MAP[t] || t)} />
             <div style={{ position: 'relative' }}>
-              <button onClick={() => { setShowNotifPanel(!showNotifPanel); if (!showNotifPanel) loadNotifications(); }} className="btn btn-ghost btn-icon" title="Notifications" style={{ position: 'relative' }}>
-                <Bell size={18} />
+              <button onClick={() => { setShowNotifPanel(!showNotifPanel); if (!showNotifPanel) loadNotifications(); }} className="btn btn-ghost btn-icon" title="Security & attendance alerts" style={{ position: 'relative' }}>
+                <ShieldAlert size={18} />
                 {unreadCount > 0 && (
                   <span style={{ position: 'absolute', top: 2, right: 2, width: 18, height: 18, borderRadius: '50%', background: 'var(--red)', color: '#fff', fontSize: '0.625rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>
                     {unreadCount > 9 ? '9+' : unreadCount}
@@ -527,10 +567,16 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                 <h3 className="section-card-title">Employee Management</h3>
                 <p className="section-card-desc">Create accounts and register faces for attendance</p>
               </div>
-              <button onClick={openAddEmployeeModal} className="btn btn-primary btn-sm">
-                <UserPlus size={14} />
-                <span>Add Employee</span>
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={() => setShowImport(true)} className="btn btn-secondary btn-sm">
+                  <FileSpreadsheet size={14} />
+                  <span>Import Excel</span>
+                </button>
+                <button onClick={openAddEmployeeModal} className="btn btn-primary btn-sm">
+                  <UserPlus size={14} />
+                  <span>Add Employee</span>
+                </button>
+              </div>
             </div>
 
             <div className="data-table-container">
@@ -540,7 +586,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                     <th>ID</th>
                     <th>Name</th>
                     <th>Department</th>
-                    <th>Email</th>
+                    <th>Role / Manager</th>
                     <th>Face Status</th>
                     <th>Profile</th>
                     <th>Status</th>
@@ -556,9 +602,9 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                     employees.map((emp) => (
                       <tr key={emp.id}>
                         <td><span className="badge" style={{ background: 'var(--blue-light)', color: 'var(--blue)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{emp.employee_code || 'EMP'}</span></td>
-                        <td style={{ fontWeight: 600 }}>{emp.full_name}</td>
+                        <td><div style={{ fontWeight: 600 }}>{emp.full_name}</div><div style={{ fontSize: '0.75rem', color: 'var(--fg-4)' }}>{emp.email}</div></td>
                         <td>{emp.department} &middot; {emp.designation}</td>
-                        <td style={{ color: 'var(--fg-3)' }}>{emp.email}</td>
+                        <td><div style={{ fontWeight: 600, fontSize: '0.8125rem' }}>{ROLE_LABEL[emp.role] || emp.role}</div><div style={{ fontSize: '0.75rem', color: 'var(--fg-4)' }}>{emp.manager_name ? `→ ${emp.manager_name}` : 'No manager'}</div></td>
                         <td>
                           {emp.face_enrolled ? (
                             <span className="badge badge-present"><CheckCircle size={12} /> Enrolled</span>
@@ -584,6 +630,11 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                               <ScanFace size={14} />
                               <span>{emp.face_enrolled ? 'Update Face' : 'Register Face'}</span>
                             </button>
+                            {(isAdmin || emp.role !== 'hr') && (
+                              <button onClick={() => setEditTarget(emp)} className="btn btn-secondary btn-sm btn-icon" title="Edit, change role/manager, deactivate">
+                                <Pencil size={14} />
+                              </button>
+                            )}
                             <button onClick={() => openEmployeeDetails(emp)} className="btn btn-secondary btn-sm btn-icon" title="View full profile">
                               <Eye size={14} />
                             </button>
@@ -622,6 +673,8 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                     <th>Employee</th>
                     <th>Status</th>
                     <th>Check-In</th>
+                    <th>Check-Out</th>
+                    <th>Hours</th>
                     <th>Distance</th>
                     <th>Liveness</th>
                     <th>Face Match</th>
@@ -631,7 +684,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                 <tbody>
                   {attendanceToday.length === 0 ? (
                     <tr>
-                      <td colSpan="7" className="empty-state">No records for today.</td>
+                      <td colSpan="9" className="empty-state">No records for today.</td>
                     </tr>
                   ) : (
                     attendanceToday.map((att) => (
@@ -641,9 +694,11 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                           <div style={{ fontSize: '0.75rem', color: 'var(--fg-4)' }}>{att.profiles?.employee_code} &middot; {att.profiles?.department}</div>
                         </td>
                         <td><span className={`badge badge-${att.status}`}>{att.status}</span></td>
-                        <td>{att.check_in_time ? new Date(att.check_in_time).toLocaleTimeString() : '—'}</td>
-                        <td>{att.distance_from_office_meters !== null ? `${att.distance_from_office_meters} m` : '—'}</td>
-                        <td>{att.liveness_score !== null ? `${(att.liveness_score * 100).toFixed(0)}%` : '—'}</td>
+                        <td>{fmtTime(att.check_in_time)}</td>
+                        <td>{fmtTime(att.check_out_time)}</td>
+                        <td>{fmtMinutes(workedMinutes(att))}</td>
+                        <td>{att.distance_from_office_meters != null ? `${att.distance_from_office_meters} m` : '—'}</td>
+                        <td>{att.liveness_score != null ? `${(att.liveness_score * 100).toFixed(0)}%` : '—'}</td>
                         <td>{att.match_similarity !== null ? `${(att.match_similarity * 100).toFixed(0)}%` : '—'}</td>
                         <td style={{ color: 'var(--fg-3)', fontSize: '0.8125rem' }}>{att.remarks || '—'}</td>
                       </tr>
@@ -705,71 +760,16 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
         )}
 
         {/* LEAVES TAB */}
-        {activeTab === 'leaves' && (
-          <div className="section-card">
-            <div className="section-card-header">
-              <div>
-                <h3 className="section-card-title">Leave Requests</h3>
-                <p className="section-card-desc">
-                  {pendingLeaves > 0 ? `${pendingLeaves} pending review` : 'All requests reviewed'}
-                </p>
-              </div>
-            </div>
+        {activeTab === 'leaves' && <LeaveApprovals user={user} scope="all" onToast={showToast} onChanged={loadAllData} />}
 
-            <div className="data-table-container">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Employee</th>
-                    <th>Type</th>
-                    <th>Duration</th>
-                    <th>Reason</th>
-                    <th>Status</th>
-                    <th style={{ width: 120 }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {leaveRequests.length === 0 ? (
-                    <tr>
-                      <td colSpan="6" className="empty-state">No leave requests.</td>
-                    </tr>
-                  ) : (
-                    leaveRequests.map((req) => (
-                      <tr key={req.id}>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{req.profiles?.full_name || 'Staff'}</div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--fg-4)' }}>{req.profiles?.department}</div>
-                        </td>
-                        <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{req.leave_type}</td>
-                        <td>{req.start_date} to {req.end_date} ({req.days_count}d)</td>
-                        <td style={{ color: 'var(--fg-3)' }}>{req.reason}</td>
-                        <td>
-                          <span className={`badge badge-${req.status === 'approved' ? 'present' : req.status === 'rejected' ? 'absent' : 'leave'}`}>
-                            {req.status}
-                          </span>
-                        </td>
-                        <td>
-                          {req.status === 'pending' ? (
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <button onClick={() => handleReviewLeave(req.id, 'approved')} className="btn btn-success btn-sm btn-icon" title="Approve">
-                                <Check size={14} />
-                              </button>
-                              <button onClick={() => handleReviewLeave(req.id, 'rejected')} className="btn btn-danger btn-sm btn-icon" title="Reject">
-                                <X size={14} />
-                              </button>
-                            </div>
-                          ) : (
-                            <span style={{ fontSize: '0.75rem', color: 'var(--fg-4)' }}>Reviewed</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {/* NEW HRMS MODULES */}
+        {activeTab === 'corrections' && <CorrectionApprovals user={user} scope="all" onToast={(m) => { showToast(m); loadAllData(); }} />}
+        {activeTab === 'payroll' && <PayrollAdmin onToast={showToast} />}
+        {activeTab === 'reviews' && <ReviewsPanel user={user} onToast={showToast} />}
+        {activeTab === 'policies' && <PoliciesPanel user={user} onToast={showToast} />}
+        {activeTab === 'my-attendance' && <MyAttendance onToast={showToast} />}
+        {activeTab === 'my-leaves' && <MyLeaves onToast={showToast} />}
+        {activeTab === 'my-payslips' && <MyPayslips />}
 
         {/* LATE REPORTS TAB */}
         {activeTab === 'late-reports' && <LateReportsPanel onToast={showToast} />}
@@ -786,7 +786,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
         {activeTab === 'activity' && <ActivityLogsPanel />}
 
         {/* SETTINGS TAB */}
-        {activeTab === 'settings' && (
+        {activeTab === 'settings' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 760 }}>
           {/* Branding */}
           <div className="section-card">
@@ -829,7 +829,7 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                     <span>{logoUploading ? 'Uploading...' : companySettings?.logo_url ? 'Replace Logo' : 'Upload Logo'}</span>
                     <input
                       type="file"
-                      accept="image/png,image/jpeg,image/svg+xml"
+                      accept="image/*"
                       onChange={handleLogoUpload}
                       disabled={logoUploading}
                       style={{ display: 'none' }}
@@ -942,6 +942,8 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
               </button>
             </form>
           </div>
+
+          <WorkPolicySettings settings={companySettings} onSaved={(m) => { showToast(m); loadAllData(); }} />
           </div>
         )}
       </div>
@@ -1025,6 +1027,9 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
                     <input type="text" className="form-input" value={newEmployee.designation} onChange={(e) => setNewEmployee({ ...newEmployee, designation: e.target.value })} />
                   </div>
                 </div>
+
+                <RoleManagerFields actor={user} value={newEmployee} onChange={setNewEmployee} />
+                <p className="form-hint">The employee must change this temporary password at first sign-in.</p>
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
                   <button type="button" onClick={() => setShowAddEmployeeModal(false)} className="btn btn-secondary">Cancel</button>
@@ -1151,6 +1156,29 @@ export default function OwnerDashboard({ user, companyName, logoUrl, onBrandingC
             )}
           </div>
         </div>
+      )}
+
+      {editTarget && (
+        <EditEmployeeModal actor={user} employee={editTarget} onClose={() => setEditTarget(null)}
+          onSaved={(m) => { setEditTarget(null); showToast(m); loadAllData(); }} />
+      )}
+      {showImport && (
+        <BulkImportModal onClose={() => setShowImport(false)}
+          onDone={() => { setShowImport(false); showToast('Import finished'); loadAllData(); }} />
+      )}
+      {showPwd && (
+        <ChangePasswordScreen user={user} onCancel={() => setShowPwd(false)}
+          onDone={() => { setShowPwd(false); showToast('Password changed'); }} />
+      )}
+
+      {/* LOGO CROP MODAL */}
+      {cropLogoUrl && (
+        <LogoCropModal
+          imageUrl={cropLogoUrl}
+          uploading={logoUploading}
+          onCancel={handleCropCancel}
+          onConfirm={handleCropConfirm}
+        />
       )}
 
       {/* FACE ENROLLMENT MODAL */}

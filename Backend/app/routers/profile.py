@@ -4,7 +4,7 @@ from typing import Optional
 import datetime
 import re
 from app.db.supabase_client import get_admin_supabase_client
-from app.routers.auth import get_current_user
+from app.routers.auth import get_current_user, can_manage
 from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/profile", tags=["Employee Profile"])
@@ -152,7 +152,8 @@ def complete_profile(payload: ProfileCompletionRequest, user: dict = Depends(get
         "profile_completed": True,
         "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
-    if data.get("date_of_joining"):
+    # Date of joining is owned by HR; an employee may only fill it in when HR left it blank.
+    if data.get("date_of_joining") and not user.get("date_of_joining"):
         profile_update["date_of_joining"] = data["date_of_joining"].isoformat()
 
     details_update = {k: v for k, v in data.items() if k not in PROFILE_FIELDS}
@@ -186,11 +187,12 @@ def complete_profile(payload: ProfileCompletionRequest, user: dict = Depends(get
 
 @router.get("/{employee_id}/details")
 def get_employee_details(employee_id: str, user: dict = Depends(get_current_user)):
-    """Founder (or the employee themself) views extended employee details."""
-    if user["role"] != "founder" and user["id"] != employee_id:
-        raise HTTPException(status_code=403, detail="Unauthorized")
-
+    """HR/Admin, the employee's manager, or the employee themself views extended details."""
     client = get_admin_supabase_client()
+    if user["id"] != employee_id:
+        target = client.table("profiles").select("id, manager_id").eq("id", employee_id).execute().data
+        if not target or not can_manage(user, target[0]):
+            raise HTTPException(status_code=403, detail="Unauthorized")
     try:
         profile_res = client.table("profiles").select("*").eq("id", employee_id).single().execute()
         if not profile_res.data:

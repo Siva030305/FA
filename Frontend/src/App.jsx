@@ -6,6 +6,7 @@ import OwnerDashboard from './components/OwnerDashboard';
 import EmployeeDashboard from './components/EmployeeDashboard';
 import AttendanceScanner from './components/AttendanceScanner';
 import ProfileCompletion from './components/ProfileCompletion';
+import { ChangePasswordScreen } from './components/hr/MiscPanels';
 
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -111,21 +112,23 @@ export default function App() {
     return <FounderSignup onSignupSuccess={(user) => { setFounderExists(true); setCurrentUser(user); }} />;
   }
 
-  if (currentUser?.role === 'founder') {
-    return (
-      <OwnerDashboard
-        user={currentUser}
-        companyName={companyName}
-        logoUrl={logoUrl}
-        onBrandingChange={({ logo_url }) => setLogoUrl(logo_url)}
-        onLogout={handleLogout}
-      />
-    );
-  }
+  if (currentUser) {
+    // Accounts created by HR start with a temporary password that must be replaced.
+    if (currentUser.must_change_password && currentUser.role !== 'founder') {
+      return (
+        <ChangePasswordScreen
+          user={currentUser}
+          forced
+          onLogout={handleLogout}
+          onDone={async () => {
+            try { setCurrentUser(await api.getMe()); } catch { setCurrentUser((u) => ({ ...u, must_change_password: false })); }
+          }}
+        />
+      );
+    }
 
-  if (currentUser?.role === 'employee') {
-    // First-time login: employees must fill in their details before using the portal.
-    if (!currentUser.profile_completed || editingProfile) {
+    // Everyone except the Admin fills in their personal/bank details on first sign-in.
+    if (currentUser.role !== 'founder' && (!currentUser.profile_completed || editingProfile)) {
       return (
         <ProfileCompletion
           user={currentUser}
@@ -137,15 +140,29 @@ export default function App() {
       );
     }
 
-    return (
-      <EmployeeDashboard
-        user={currentUser}
-        companyName={companyName}
-        logoUrl={logoUrl}
-        onEditProfile={() => setEditingProfile(true)}
-        onLogout={handleLogout}
-      />
-    );
+    if (currentUser.role === 'founder' || currentUser.role === 'hr') {
+      return (
+        <OwnerDashboard
+          user={currentUser}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          onBrandingChange={({ logo_url }) => setLogoUrl(logo_url)}
+          onLogout={handleLogout}
+        />
+      );
+    }
+
+    if (currentUser.role === 'manager' || currentUser.role === 'employee') {
+      return (
+        <EmployeeDashboard
+          user={currentUser}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          onEditProfile={() => setEditingProfile(true)}
+          onLogout={handleLogout}
+        />
+      );
+    }
   }
 
   return (

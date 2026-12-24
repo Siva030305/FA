@@ -417,3 +417,95 @@ input[type="file"].form-input { cursor: pointer; font-size: 0.8125rem; }
 
 /* ---- Hidden file input wrapped by a label styled as a button ---- */
 label.btn { display: inline-flex; }
+
+/* ── SIGN-IN (minimal corporate) ────────────────── */
+.login-bg {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, #0f172a 0%, #1e3a5f 100%);
+}
+.login-bg::before {
+  content: ''; position: absolute; width: 520px; height: 520px; border-radius: 50%;
+  background: rgba(59,130,246,0.08); top: -160px; right: -140px; pointer-events: none;
+}
+.login-bg::after {
+  content: ''; position: absolute; width: 320px; height: 320px; border-radius: 50%;
+  background: rgba(59,130,246,0.05); bottom: -90px; left: -70px; pointer-events: none;
+}
+
+.login-center {
+  position: relative; z-index: 1;
+  width: 100%; max-width: 400px;
+}
+
+.login-brand {
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  margin-bottom: 24px;
+}
+
+.login-logo {
+  width: 56px; height: 56px;
+  object-fit: contain;
+  border-radius: var(--r-lg);
+  background: #fff;
+  padding: 7px;
+}
+
+.login-logo-fallback {
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.18);
+  color: #93c5fd;
+  padding: 0;
+}
+
+.login-company {
+  font-size: 1.625rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-align: center;
+}
+
+.login-card {
+  background: var(--surface);
+  border-radius: var(--r-xl);
+  box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+  padding: 32px 30px;
+}
+
+.login-footer {
+  text-align: center;
+  margin-top: 22px;
+  color: rgba(255,255,255,0.4);
+  font-size: 0.75rem;
+}
+
+.signin-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--fg);
+  margin-bottom: 22px;
+}
+
+.signin-link {
+  background: none; border: none; padding: 0; cursor: pointer;
+  color: var(--blue); font-size: 0.8125rem; font-weight: 600;
+  font-family: inherit;
+}
+.signin-link:hover { color: var(--blue-hover); text-decoration: underline; }
+
+.signin-divider {
+  display: flex; align-items: center; gap: 12px;
+  margin: 22px 0 16px;
+  color: var(--fg-4); font-size: 0.75rem;
+}
+.signin-divider::before,
+.signin-divider::after {
+  content: ''; flex: 1; height: 1px; background: var(--border);
+}

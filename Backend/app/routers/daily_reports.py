@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field
 from typing import Optional
 import datetime
 from app.db.supabase_client import get_admin_supabase_client
-from app.routers.auth import get_current_user
+from app.routers.auth import get_current_user, is_hr, team_ids, STAFF_ROLES, APPROVER_ROLES
+from app.services.hr_common import local_today, get_settings
 from app.services.activity_log_service import log_activity
 
 router = APIRouter(prefix="/api/daily-reports", tags=["Daily Work Reports"])
@@ -23,8 +24,9 @@ def submit_daily_report(payload: DailyReportRequest, user: dict = Depends(get_cu
     """Submit (or overwrite) the work report for a given day."""
     client = get_admin_supabase_client()
 
-    report_date = payload.report_date or datetime.date.today()
-    if report_date > datetime.date.today():
+    today = local_today(get_settings(client))
+    report_date = payload.report_date or today
+    if report_date > today:
         raise HTTPException(status_code=400, detail="Cannot submit a report for a future date")
 
     data = {
@@ -66,10 +68,13 @@ def list_daily_reports(
     """Employees see their own reports; founders see everyone's."""
     client = get_admin_supabase_client()
 
-    if user["role"] != "founder":
-        if employee_id and employee_id != user["id"]:
-            raise HTTPException(status_code=403, detail="You can only view your own reports")
-        employee_id = user["id"]
+    team = None
+    if not is_hr(user):
+        team = set(team_ids(client, user["id"])) if user["role"] == "manager" else set()
+        if employee_id and employee_id != user["id"] and employee_id not in team:
+            raise HTTPException(status_code=403, detail="You can only view your own or your team's reports")
+        if not employee_id and not team:
+            employee_id = user["id"]
 
     try:
         query = client.table("daily_reports").select(
@@ -77,6 +82,8 @@ def list_daily_reports(
         )
         if employee_id:
             query = query.eq("user_id", employee_id)
+        elif team:
+            query = query.in_("user_id", list(team | {user["id"]}))
         if date:
             query = query.eq("report_date", date.isoformat())
         if start_date:
@@ -98,16 +105,19 @@ def list_missing_reports(
     user: dict = Depends(get_current_user),
 ):
     """Founder sees which employees haven't filed a report for the given day."""
-    if user["role"] != "founder":
-        raise HTTPException(status_code=403, detail="Founder privileges required")
+    if user["role"] not in APPROVER_ROLES:
+        raise HTTPException(status_code=403, detail="Manager, HR or Admin privileges required")
 
     client = get_admin_supabase_client()
-    target = date or datetime.date.today()
+    target = date or local_today(get_settings(client))
 
     try:
         employees = client.table("profiles").select(
             "id, full_name, employee_code, department"
-        ).eq("role", "employee").eq("is_active", True).execute().data or []
+        ).in_("role", list(STAFF_ROLES)).eq("is_active", True).execute().data or []
+        if not is_hr(user):
+            team = set(team_ids(client, user["id"]))
+            employees = [e for e in employees if e["id"] in team]
 
         submitted = client.table("daily_reports").select("user_id").eq(
             "report_date", target.isoformat()

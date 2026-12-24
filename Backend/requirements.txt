@@ -8,8 +8,16 @@ supabase>=2.4.0
 httpx>=0.27.0
 numpy>=1.26.0
 opencv-python-headless>=4.9.0.80
+# Face-model runtime. This CPU build works everywhere. To run the face models on a GPU, swap it
+# for a GPU build. Only one ONNX Runtime build can be installed at a time:
+#   Windows, any DirectX 12 GPU:   pip uninstall -y onnxruntime && pip install onnxruntime-directml==1.23.0
+#   NVIDIA + CUDA 12 (about 3 GB): pip uninstall -y onnxruntime && pip install "onnxruntime-gpu[cuda,cudnn]"
+# insightface depends on this CPU build, so re-installing this file brings it back next to the GPU
+# build; redo the swap afterwards. GET /api/health shows which device the face models run on.
 onnxruntime>=1.17.0
 apscheduler>=3.10.4
 pytz>=2024.1
 email-validator>=2.1.0
 insightface>=0.7.3
+openpyxl>=3.1.0
+fpdf2>=2.7.9

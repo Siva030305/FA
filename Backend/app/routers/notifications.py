@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Optional
 from app.db.supabase_client import get_supabase_client
-from app.routers.auth import require_founder
+from app.routers.auth import require_hr
 import logging
 
 logger = logging.getLogger("notifications")
@@ -23,7 +23,7 @@ def _safe_query(fn):
 def get_notifications(
     limit: int = 50,
     unread_only: bool = False,
-    founder: dict = Depends(require_founder),
+    actor: dict = Depends(require_hr),
 ):
     """Fetch admin notifications, newest first."""
     client = get_supabase_client()
@@ -41,7 +41,7 @@ def get_notifications(
 
 
 @router.get("/unread-count")
-def get_unread_count(founder: dict = Depends(require_founder)):
+def get_unread_count(actor: dict = Depends(require_hr)):
     """Return count of unread notifications."""
     client = get_supabase_client()
 
@@ -53,7 +53,7 @@ def get_unread_count(founder: dict = Depends(require_founder)):
 
 
 @router.put("/{notification_id}/read")
-def mark_as_read(notification_id: str, founder: dict = Depends(require_founder)):
+def mark_as_read(notification_id: str, actor: dict = Depends(require_hr)):
     """Mark a single notification as read."""
     client = get_supabase_client()
     try:
@@ -68,7 +68,7 @@ def mark_as_read(notification_id: str, founder: dict = Depends(require_founder))
 
 
 @router.put("/mark-all-read")
-def mark_all_read(founder: dict = Depends(require_founder)):
+def mark_all_read(actor: dict = Depends(require_hr)):
     """Mark all notifications as read."""
     client = get_supabase_client()
     try:
@@ -79,7 +79,7 @@ def mark_all_read(founder: dict = Depends(require_founder)):
 
 
 @router.delete("/{notification_id}")
-def delete_notification(notification_id: str, founder: dict = Depends(require_founder)):
+def delete_notification(notification_id: str, actor: dict = Depends(require_hr)):
     """Delete a notification."""
     client = get_supabase_client()
     try:

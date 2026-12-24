@@ -84,6 +84,38 @@ async function request(endpoint, options = {}) {
   return data;
 }
 
+// Authenticated binary download (PDF/CSV/XLSX) — saves the file in the browser.
+async function download(endpoint, fallbackName) {
+  const doFetch = () => fetch(`${API_BASE}${endpoint}`, {
+    headers: { Authorization: `Bearer ${localStorage.getItem('access_token') || ''}` },
+  });
+  let res = await doFetch();
+  if (res.status === 401 && (await tryRefreshToken())) res = await doFetch();
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || 'Download failed');
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get('Content-Disposition') || '';
+  const m = cd.match(/filename="?([^";]+)"?/);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = m ? m[1] : fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+const json = (method, body) => ({ method, body: JSON.stringify(body ?? {}) });
+const qs = (params = {}) => {
+  const q = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') q.append(k, v); });
+  const s = q.toString();
+  return s ? `?${s}` : '';
+};
+
 export const api = {
   // Auth & Founder Setup
   getFounderStatus: () => request('/auth/founder-status'),
@@ -155,13 +187,10 @@ export const api = {
       body: formData,
     });
   },
-  getTodayAttendance: () => request('/attendance/today'),
-  getAttendanceHistory: (startDate, endDate) => {
-    const params = new URLSearchParams();
-    if (startDate) params.append('start_date', startDate);
-    if (endDate) params.append('end_date', endDate);
-    return request(`/attendance/history?${params.toString()}`);
-  },
+  getTodayAttendance: (scope) => request(`/attendance/today${qs({ scope })}`),
+  getAttendanceHistory: (startDate, endDate, extra = {}) =>
+    request(`/attendance/history${qs({ start_date: startDate, end_date: endDate, ...extra })}`),
+  getAttendanceSummary: (params = {}) => request(`/attendance/summary${qs(params)}`),
   triggerMorningAbsenceRoutine: () =>
     request('/attendance/run-morning-routine', { method: 'POST' }),
 
@@ -193,8 +222,10 @@ export const api = {
     request(`/notifications/${id}`, { method: 'DELETE' }),
 
   // Leaves
-  getLeaveBalance: () => request('/leaves/balance'),
-  getLeaveRequests: () => request('/leaves/requests'),
+  getLeaveBalance: (params = {}) => request(`/leaves/balance${qs(params)}`),
+  getLeaveRequests: (scope = 'mine', status) => request(`/leaves/requests${qs({ scope, status_filter: status })}`),
+  cancelLeave: (id) => request(`/leaves/request/${id}/cancel`, { method: 'POST' }),
+  adjustLeaveBalance: (employeeId, payload) => request(`/leaves/balance/${employeeId}`, json('PUT', payload)),
   applyLeave: (payload) =>
     request('/leaves/request', {
       method: 'POST',
@@ -259,4 +290,66 @@ export const api = {
   uploadLogo: (formData) =>
     request('/settings/logo', { method: 'POST', body: formData }),
   removeLogo: () => request('/settings/logo', { method: 'DELETE' }),
+
+  // Account
+  changePassword: (current_password, new_password) =>
+    request('/auth/change-password', json('POST', { current_password, new_password })),
+
+  // People
+  getDirectory: () => request('/employees/directory'),
+  getManagers: () => request('/employees/managers'),
+  getMyTeam: () => request('/employees/my-team'),
+  deactivateEmployee: (id, payload) => request(`/employees/${id}/deactivate`, json('POST', payload)),
+  downloadImportTemplate: () => download('/employees/import/template', 'employee_import_template.xlsx'),
+  importEmployees: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request('/employees/import', { method: 'POST', body: fd });
+  },
+
+  // My notifications (every user)
+  getMyNotifications: (limit = 30) => request(`/me/notifications?limit=${limit}`),
+  getMyUnreadCount: () => request('/me/notifications/unread-count'),
+  markMyNotificationRead: (id) => request(`/me/notifications/${id}/read`, { method: 'PUT' }),
+  markAllMyNotificationsRead: () => request('/me/notifications/read-all', { method: 'PUT' }),
+
+  // Attendance corrections
+  getCorrections: (scope = 'mine', status) => request(`/corrections${qs({ scope, status_filter: status })}`),
+  submitCorrection: (payload) => request('/corrections', json('POST', payload)),
+  reviewCorrection: (id, payload) => request(`/corrections/${id}`, json('PUT', payload)),
+  cancelCorrection: (id) => request(`/corrections/${id}/cancel`, { method: 'POST' }),
+
+  // Policies
+  getPolicies: () => request('/policies'),
+  getPendingPolicyCount: () => request('/policies/pending-count'),
+  publishPolicy: (formData) => request('/policies', { method: 'POST', body: formData }),
+  getPolicyDownloadUrl: (id) => request(`/policies/${id}/download`),
+  acknowledgePolicy: (id) => request(`/policies/${id}/acknowledge`, { method: 'POST' }),
+  getPolicyAcks: (id) => request(`/policies/${id}/acknowledgements`),
+  remindPolicy: (id) => request(`/policies/${id}/remind`, { method: 'POST' }),
+  archivePolicy: (id) => request(`/policies/${id}`, { method: 'DELETE' }),
+
+  // Performance reviews
+  getReviews: (scope = 'mine') => request(`/reviews${qs({ scope })}`),
+  getCompetencies: () => request('/reviews/competencies'),
+  createReview: (payload) => request('/reviews', json('POST', payload)),
+  updateReview: (id, payload) => request(`/reviews/${id}`, json('PUT', payload)),
+  submitReview: (id) => request(`/reviews/${id}/submit`, { method: 'POST' }),
+  acknowledgeReview: (id, employee_comments) => request(`/reviews/${id}/acknowledge`, json('POST', { employee_comments })),
+  deleteReview: (id) => request(`/reviews/${id}`, { method: 'DELETE' }),
+
+  // Payroll
+  getSalaryStructures: () => request('/payroll/structures'),
+  saveSalaryStructure: (userId, payload) => request(`/payroll/structures/${userId}`, json('PUT', payload)),
+  previewSalary: (payload) => request('/payroll/preview', json('POST', payload)),
+  generatePayroll: (year, month) => request('/payroll/generate', json('POST', { year, month })),
+  getPayrollRecords: (year, month) => request(`/payroll/records${qs({ year, month })}`),
+  getPayrollSummary: (year, month) => request(`/payroll/summary${qs({ year, month })}`),
+  editPayrollRecord: (id, payload) => request(`/payroll/records/${id}`, json('PUT', payload)),
+  finalizePayroll: (year, month) => request('/payroll/finalize', json('POST', { year, month })),
+  markPayrollPaid: (year, month, paid_on) => request('/payroll/mark-paid', json('POST', { year, month, paid_on })),
+  reopenPayrollRecord: (id) => request(`/payroll/records/${id}/reopen`, { method: 'POST' }),
+  exportPayroll: (year, month) => download(`/payroll/export${qs({ year, month })}`, `payroll_${year}_${month}.csv`),
+  getMyPayslips: () => request('/payroll/my-payslips'),
+  downloadPayslip: (id) => download(`/payroll/records/${id}/payslip`, 'payslip.pdf'),
 };

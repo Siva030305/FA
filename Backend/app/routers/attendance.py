@@ -3,9 +3,10 @@ from typing import Optional, List
 import uuid
 import datetime
 from app.db.supabase_client import get_supabase_client
-from app.routers.auth import get_current_user, require_founder
-from app.services.face_service import face_service
+from app.routers.auth import get_current_user, require_hr, is_hr, team_ids, can_manage
+from app.services.face_service import face_service, FaceEngineUnavailable
 from app.services.geofence_service import verify_geofence
+from app.services.hr_common import get_settings, local_today, working_dates, fetch_all
 
 router = APIRouter(prefix="/api/attendance", tags=["Attendance Verification"])
 
@@ -65,6 +66,8 @@ async def employee_check_in(
     image_bytes = await image.read()
     try:
         ai_res = face_service.process_image(image_bytes)
+    except FaceEngineUnavailable as e:
+        raise HTTPException(status_code=503, detail=f"Face recognition engine unavailable: {e}")
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Image processing error: {str(e)}")
 
@@ -129,14 +132,21 @@ async def employee_check_in(
             )
         match_similarity = round(1.0 - best_dist, 3)
 
-    # Fetch employee profile
-    emp_res = client.table("profiles").select("id, full_name, employee_code, department").eq("id", matched_user_id).single().execute()
-    employee = emp_res.data if emp_res.data else {}
+    # Fetch employee profile — deactivated or admin accounts cannot mark attendance
+    emp_res = client.table("profiles").select("id, full_name, employee_code, department, role, is_active").eq(
+        "id", matched_user_id).execute()
+    if not emp_res.data:
+        raise HTTPException(status_code=404, detail="Matched face has no employee profile")
+    employee = emp_res.data[0]
+    if not employee.get("is_active", True):
+        raise HTTPException(status_code=403, detail="This employee account is deactivated. Please contact HR.")
+    employee = {k: employee.get(k) for k in ("id", "full_name", "employee_code", "department")}
     emp_name = employee.get("full_name", "Unknown")
     emp_code = employee.get("employee_code", "—")
 
     # 5. Upload attendance snapshot
-    snapshot_path = f"checkins/{matched_user_id}_{datetime.date.today().isoformat()}_{uuid.uuid4().hex[:6]}.jpg"
+    today_local = local_today(comp_settings)
+    snapshot_path = f"checkins/{matched_user_id}_{today_local.isoformat()}_{uuid.uuid4().hex[:6]}.jpg"
     try:
         client.storage.from_("attendance-snapshots").upload(
             path=snapshot_path,
@@ -164,6 +174,12 @@ async def employee_check_in(
             status_code=500,
             detail=f"Failed to record attendance. Ensure the record_employee_check_in RPC exists in Supabase. Error: {str(e)}"
         )
+
+    action = record_info.get("action", "check_in")
+    if action == "too_soon":
+        wait = record_info.get("wait_minutes") or 0
+        raise HTTPException(status_code=409, detail=f"{emp_name}, you are already checked in. "
+                                                    f"Check-out opens in {wait} minute(s).")
 
     # 7. Admin notifications for violations
     if is_spoofed:
@@ -202,10 +218,15 @@ async def employee_check_in(
         )
 
     # Build response
-    message = "Attendance marked successfully! Have a productive day."
     warnings = []
-    if record_info.get("is_late"):
-        message = "Attendance marked as LATE."
+    worked = record_info.get("worked_minutes")
+    if action == "check_out":
+        hrs = f"{int(worked or 0) // 60}h {int(worked or 0) % 60}m"
+        message = f"Checked out. Worked {hrs} today. Have a good evening!"
+    elif record_info.get("is_late"):
+        message = "Checked in — marked as LATE."
+    else:
+        message = "Checked in successfully! Have a productive day."
     if is_spoofed:
         warnings.append(f"Spoofing suspected (confidence: {spoofing_confidence}). Admin has been notified.")
     if is_outside_geofence:
@@ -213,6 +234,9 @@ async def employee_check_in(
 
     return {
         "success": True,
+        "action": action,
+        "check_out_time": record_info.get("check_out_time"),
+        "worked_minutes": worked,
         "status": record_info.get("final_status", "present"),
         "is_late": record_info.get("is_late", False),
         "check_in_time": record_info.get("check_in_time"),
@@ -227,54 +251,108 @@ async def employee_check_in(
     }
 
 
+ATT_JOIN = "profiles:user_id(full_name, employee_code, department, designation, avatar_url)"
+
+
+def _scope_query(client, q, user: dict, scope: str):
+    """mine: own rows · team: a manager's direct reports · all: HR/Admin only."""
+    if scope == "all" and is_hr(user):
+        return q
+    if scope in ("team", "all"):
+        return q.in_("user_id", team_ids(client, user["id"]) or ["00000000-0000-0000-0000-000000000000"])
+    return q.eq("user_id", user["id"])
+
+
 @router.get("/today")
-def get_today_attendance(user: dict = Depends(get_current_user)):
-    """Fetch attendance records for today."""
+def get_today_attendance(scope: Optional[str] = None, user: dict = Depends(get_current_user)):
+    """Today's attendance (company timezone). Admin/HR default to everyone."""
     client = get_supabase_client()
-    today_str = datetime.date.today().isoformat()
-    try:
-        query = client.table("attendance").select(
-            "*, profiles:user_id(full_name, employee_code, department, designation, avatar_url)"
-        ).eq("attendance_date", today_str)
+    scope = scope or ("all" if is_hr(user) else "mine")
+    today_str = local_today(get_settings(client)).isoformat()
 
-        if user["role"] != "founder":
-            query = query.eq("user_id", user["id"])
-
-        res = query.order("check_in_time", desc=True).execute()
-        return res.data
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    def build():
+        q = client.table("attendance").select(f"*, {ATT_JOIN}").eq("attendance_date", today_str)
+        return _scope_query(client, q, user, scope).order("check_in_time", desc=True)
+    return fetch_all(build)
 
 
 @router.get("/history")
 def get_attendance_history(
     start_date: Optional[datetime.date] = None,
     end_date: Optional[datetime.date] = None,
+    scope: Optional[str] = None,
+    employee_id: Optional[str] = None,
     user: dict = Depends(get_current_user)
 ):
-    """Retrieve historical attendance records."""
+    """Historical attendance. Admin/HR default to everyone; managers may pass scope=team."""
     client = get_supabase_client()
-    try:
-        query = client.table("attendance").select(
-            "*, profiles:user_id(full_name, employee_code, department, designation)"
-        )
-        if user["role"] != "founder":
-            query = query.eq("user_id", user["id"])
+    scope = scope or ("all" if is_hr(user) else "mine")
 
+    def build():
+        q = client.table("attendance").select(f"*, {ATT_JOIN}")
+        q = _scope_query(client, q, user, scope)
+        if employee_id:
+            q = q.eq("user_id", employee_id)
         if start_date:
-            query = query.gte("attendance_date", start_date.isoformat())
+            q = q.gte("attendance_date", start_date.isoformat())
         if end_date:
-            query = query.lte("attendance_date", end_date.isoformat())
+            q = q.lte("attendance_date", end_date.isoformat())
+        return q.order("attendance_date", desc=True).order("id")
+    return fetch_all(build)
 
-        res = query.order("attendance_date", desc=True).execute()
-        return res.data
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+def _month_bounds(year: int, month: int):
+    start = datetime.date(year, month, 1)
+    end = (start + datetime.timedelta(days=32)).replace(day=1) - datetime.timedelta(days=1)
+    return start, end
+
+
+def monthly_summary(client, settings: dict, user_id: str, year: int, month: int) -> dict:
+    """Per-employee month roll-up used by the dashboard and by payroll (LOP)."""
+    start, end = _month_bounds(year, month)
+    today = local_today(settings)
+    upto = min(end, today)
+    wdays = working_dates(client, settings, start, end)
+    elapsed = [d for d in wdays if d <= upto]
+    rows = client.table("attendance").select("attendance_date, status, check_in_time, check_out_time").eq(
+        "user_id", user_id).gte("attendance_date", start.isoformat()).lte("attendance_date", end.isoformat()).execute().data or []
+    counts = {"present": 0, "late": 0, "absent": 0, "on_leave": 0, "half_day": 0, "holiday": 0}
+    minutes, days_with_hours = 0, 0
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+        if r.get("check_in_time") and r.get("check_out_time"):
+            ci = datetime.datetime.fromisoformat(r["check_in_time"])
+            co = datetime.datetime.fromisoformat(r["check_out_time"])
+            minutes += max(0, int((co - ci).total_seconds() // 60))
+            days_with_hours += 1
+    return {
+        "year": year, "month": month, "working_days": len(wdays), "elapsed_working_days": len(elapsed),
+        **counts, "attended": counts["present"] + counts["late"] + counts["half_day"],
+        "total_worked_minutes": minutes,
+        "avg_worked_minutes": round(minutes / days_with_hours) if days_with_hours else 0,
+    }
+
+
+@router.get("/summary")
+def get_monthly_summary(year: Optional[int] = None, month: Optional[int] = None,
+                        employee_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    client = get_supabase_client()
+    settings = get_settings(client)
+    today = local_today(settings)
+    year, month = year or today.year, month or today.month
+    if not 1 <= month <= 12:
+        raise HTTPException(status_code=400, detail="Month must be 1-12")
+    target = employee_id or user["id"]
+    if target != user["id"]:
+        emp = client.table("profiles").select("id, manager_id").eq("id", target).execute().data
+        if not emp or not can_manage(user, emp[0]):
+            raise HTTPException(status_code=403, detail="Not allowed to view this employee's attendance")
+    return monthly_summary(client, settings, target, year, month)
 
 
 @router.post("/run-morning-routine")
-def trigger_morning_routine(founder: dict = Depends(require_founder)):
-    """Founder triggers the morning absence routine manually."""
+def trigger_morning_routine(actor: dict = Depends(require_hr)):
+    """HR/Admin triggers the absence routine manually (marks today's absentees)."""
     from app.services.scheduler_service import run_morning_absence_check
-    count = run_morning_absence_check()
+    count = run_morning_absence_check(force=True)
     return {"message": "Morning absence routine executed", "records_processed": count}

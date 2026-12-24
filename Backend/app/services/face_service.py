@@ -1,4 +1,8 @@
 import os
+import shutil
+import zipfile
+from pathlib import Path
+
 import cv2
 import numpy as np
 import logging
@@ -6,35 +10,201 @@ from app.config import settings
 
 logger = logging.getLogger("face_service")
 
+INSIGHTFACE_ROOT = Path.home() / ".insightface"
+
+
+class FaceEngineUnavailable(RuntimeError):
+    """No face model is loaded. Raised instead of returning made-up detections or embeddings."""
+
+
+def _repair_model_dir(model_dir: Path) -> bool:
+    """Make sure a model pack's .onnx files sit directly in model_dir and are complete.
+
+    InsightFace unpacks <name>.zip into models/<name>/, but antelopev2.zip carries its own
+    top-level folder, so the files land in models/<name>/<name>/ where FaceAnalysis can't
+    see them. An interrupted unpack leaves truncated files, and InsightFace never retries
+    because it skips the download whenever the folder already exists.
+
+    Returns True if anything was changed.
+    """
+    zip_path = model_dir.parent / f"{model_dir.name}.zip"
+    nested = model_dir / model_dir.name
+    present = {f.name: f.stat().st_size for f in model_dir.glob("*.onnx")} if model_dir.is_dir() else {}
+    changed = False
+
+    if zip_path.is_file():
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                entries = [i for i in zf.infolist() if i.filename.endswith(".onnx")]
+                model_dir.mkdir(parents=True, exist_ok=True)
+                for info in entries:
+                    target = model_dir / Path(info.filename).name
+                    if present.get(target.name) == info.file_size:
+                        continue
+                    stray = nested / target.name
+                    if stray.is_file() and stray.stat().st_size == info.file_size:
+                        os.replace(stray, target)
+                    else:
+                        part = target.with_name(target.name + ".part")
+                        with zf.open(info) as src, open(part, "wb") as dst:
+                            shutil.copyfileobj(src, dst, 1024 * 1024)
+                        os.replace(part, target)
+                    logger.warning(f"Repaired face model file {target}")
+                    changed = True
+        except zipfile.BadZipFile:
+            # A half-downloaded zip: clear it out so InsightFace downloads the pack again.
+            logger.warning(f"{zip_path} is corrupt; removing it and {model_dir} to force a fresh download")
+            zip_path.unlink(missing_ok=True)
+            shutil.rmtree(model_dir, ignore_errors=True)
+            return True
+    elif not present and nested.is_dir():
+        for f in nested.glob("*.onnx"):
+            os.replace(f, model_dir / f.name)
+            changed = True
+
+    if nested.is_dir() and any(model_dir.glob("*.onnx")):
+        shutil.rmtree(nested, ignore_errors=True)
+        changed = True
+
+    # An empty folder with no zip blocks InsightFace's download step forever.
+    if model_dir.is_dir() and not any(model_dir.rglob("*.onnx")) and not zip_path.exists():
+        shutil.rmtree(model_dir, ignore_errors=True)
+        changed = True
+
+    return changed
+
+
+ORT_BUILDS = ("onnxruntime", "onnxruntime-gpu", "onnxruntime-directml")
+DEVICE_LABELS = {
+    "CUDAExecutionProvider": "GPU (CUDA)",
+    "DmlExecutionProvider": "GPU (DirectML)",
+    "CPUExecutionProvider": "CPU",
+}
+
+
+def _installed_ort_builds() -> list:
+    """The ONNX Runtime packages in this environment. More than one means they have
+    overwritten each other's files: insightface depends on the CPU build, so reinstalling
+    requirements brings it back next to a GPU build."""
+    from importlib import metadata
+    found = []
+    for dist in ORT_BUILDS:
+        try:
+            metadata.version(dist)
+            found.append(dist)
+        except metadata.PackageNotFoundError:
+            pass
+    return found
+
+
+def _select_providers() -> list:
+    """Fastest backend available: CUDA, then DirectML, then CPU (FACE_DEVICE=cpu forces CPU).
+
+    A model gives the same embeddings on any device, so changing device never needs re-embedding.
+    """
+    import onnxruntime as ort
+    if settings.FACE_DEVICE == "cpu":
+        return ["CPUExecutionProvider"]
+    available = ort.get_available_providers()
+    if "CUDAExecutionProvider" in available:
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    if "DmlExecutionProvider" in available:
+        # On laptops with integrated + discrete graphics, DirectML adapter 0 is usually the
+        # integrated chip (4-5x slower here). Ask for the high-performance GPU, not an index.
+        dml = {"performance_preference": "high_performance", "device_filter": "gpu"}
+        return [("DmlExecutionProvider", dml), "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
+
 
 class FaceService:
     def __init__(self):
         self.app = None
+        self.model_name = None
+        self.load_error = None
         self._init_insightface()
 
     def _init_insightface(self):
-        """Initializes InsightFace with antelopev2 (SCRFD 10GF + GLinT360K recognition)."""
+        """Load the configured InsightFace pack (FACE_MODEL, antelopev2 by default).
+
+        There is deliberately no fallback to a different pack: each pack produces its own
+        embedding space, so enrolling or matching with a substitute model silently breaks
+        every stored face. If the configured pack can't load, face features report why.
+        """
+        name = settings.FACE_MODEL
         try:
             from insightface.app import FaceAnalysis
-
-            model_priority = ['antelopev2', 'buffalo_l', 'buffalo_s']
-            for model_name in model_priority:
-                try:
-                    self.app = FaceAnalysis(
-                        name=model_name,
-                        allowed_modules=['detection', 'recognition'],
-                    )
-                    self.app.prepare(ctx_id=-1, det_size=(640, 640))
-                    logger.info(f"InsightFace ({model_name}) initialized successfully.")
-                    return
-                except Exception as e:
-                    logger.warning(f"Model {model_name} failed to load: {e}")
-
-            logger.error("No InsightFace model loaded. Using fallback mode.")
-            self.app = None
         except Exception as e:
-            logger.error(f"InsightFace import failed: {e}. Using fallback mode.")
+            self.load_error = f"InsightFace is not installed in this Python environment ({e})"
+            logger.error(self.load_error)
+            return
+
+        model_dir = INSIGHTFACE_ROOT / "models" / name
+        builds = _installed_ort_builds()
+        if len(builds) > 1:
+            logger.error(f"Several ONNX Runtime builds are installed ({', '.join(builds)}) and overwrite "
+                         f"each other. Uninstall all of them, then install only the one you want.")
+        providers = _select_providers()
+        on_cpu = providers == ["CPUExecutionProvider"]
+
+        def build():
+            app = FaceAnalysis(name=name, allowed_modules=["detection", "recognition"], providers=providers)
+            # ctx_id < 0 makes InsightFace pin every model to the CPU; 0 keeps the providers above.
+            app.prepare(ctx_id=-1 if on_cpu else 0, det_size=(640, 640))
+            return app
+
+        try:
+            _repair_model_dir(model_dir)
+            try:
+                self.app = build()
+            except Exception:
+                # On a fresh install InsightFace has only just downloaded and unpacked the
+                # pack, nested one folder too deep for antelopev2. Repair once and retry.
+                if not _repair_model_dir(model_dir):
+                    raise
+                self.app = build()
+            self.model_name = name
+            self._warm_up()
+            logger.info(f"Face model '{name}' loaded: {self.describe()}")
+        except Exception as e:
             self.app = None
+            self.load_error = (
+                f"Face model '{name}' failed to load from {model_dir} ({type(e).__name__}: {e}). "
+                f"Delete that folder and {model_dir.name}.zip next to it to force a fresh download, "
+                f"then restart the backend."
+            )
+            logger.error(self.load_error)
+
+    def _warm_up(self):
+        """Run the detector and recognizer once now. A GPU's first inference pays for start-up
+        and kernel compilation, which would otherwise land on the first check-in of the day."""
+        try:
+            self.app.get(np.zeros((480, 640, 3), np.uint8))
+            self.app.models["recognition"].get_feat(np.zeros((112, 112, 3), np.uint8))
+        except Exception as e:
+            logger.warning(f"Face model warm-up skipped: {e}")
+
+    def describe(self) -> dict:
+        """What is actually loaded and where it runs, for health checks."""
+        if self.app is None:
+            return {"loaded": False, "model": settings.FACE_MODEL, "error": self.load_error}
+
+        def device(model):
+            session = getattr(model, "session", None)
+            provider = session.get_providers()[0] if session else "unknown"
+            return DEVICE_LABELS.get(provider, provider)
+
+        det, rec = self.app.models["detection"], self.app.models["recognition"]
+        info = {
+            "loaded": True,
+            "model": self.model_name,
+            "device": device(det) if device(det) == device(rec) else f"detector {device(det)}, recognizer {device(rec)}",
+            "detector": Path(det.model_file).name,
+            "recognizer": Path(rec.model_file).name,
+        }
+        builds = _installed_ort_builds()
+        if len(builds) > 1:
+            info["warning"] = f"Conflicting ONNX Runtime builds installed: {', '.join(builds)}"
+        return info
 
     def compute_quality_score(self, img_bgr: np.ndarray, bbox: list = None) -> float:
         if bbox is not None and len(bbox) == 4:
@@ -163,62 +333,41 @@ class FaceService:
         }
 
     def process_image(self, image_bytes: bytes) -> dict:
-        """
-        Full pipeline: SCRFD Detection → Anti-Spoofing → ArcFace/GLinT360K Embedding.
-        """
+        """Full pipeline: SCRFD detection → anti-spoofing signals → ArcFace embedding."""
         nparr = np.frombuffer(image_bytes, np.uint8)
         img_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         if img_bgr is None:
             raise ValueError("Invalid image file: Failed to decode image bytes")
 
-        if self.app is not None:
-            faces = self.app.get(img_bgr)
-            if not faces:
-                return {
-                    "face_detected": False,
-                    "error": "No face detected in the image. Please face the camera directly.",
-                }
+        if self.app is None:
+            raise FaceEngineUnavailable(self.load_error or "Face recognition engine is not loaded")
 
-            face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
-            bbox = face.bbox.tolist()
-            raw_embedding = face.embedding
-            norm = np.linalg.norm(raw_embedding)
-            normalized_embedding = (raw_embedding / norm).tolist() if norm > 0 else raw_embedding.tolist()
-
-            quality = self.compute_quality_score(img_bgr, bbox)
-            liveness_result = self.compute_liveness_score(img_bgr, bbox)
-
+        faces = self.app.get(img_bgr)
+        if not faces:
             return {
-                "face_detected": True,
-                "bbox": bbox,
-                "quality_score": quality,
-                "liveness_score": liveness_result['liveness_score'],
-                "is_spoofed": liveness_result['is_spoofed'],
-                "spoofing_confidence": liveness_result['spoofing_confidence'],
-                "anti_spoofing_signals": liveness_result['signals'],
-                "embedding": normalized_embedding,
+                "face_detected": False,
+                "error": "No face detected in the image. Please face the camera directly.",
             }
-        else:
-            h, w = img_bgr.shape[:2]
-            cx, cy = w // 2, h // 2
-            box_w, box_h = int(w * 0.5), int(h * 0.6)
-            bbox = [max(0, cx - box_w // 2), max(0, cy - box_h // 2),
-                    min(w, cx + box_w // 2), min(h, cy + box_h // 2)]
 
-            emb = np.random.randn(512).astype(np.float32)
-            emb /= (np.linalg.norm(emb) + 1e-7)
-            liveness_result = self.compute_liveness_score(img_bgr, bbox)
+        face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        bbox = face.bbox.tolist()
+        raw_embedding = face.embedding
+        norm = np.linalg.norm(raw_embedding)
+        normalized_embedding = (raw_embedding / norm).tolist() if norm > 0 else raw_embedding.tolist()
 
-            return {
-                "face_detected": True,
-                "bbox": bbox,
-                "quality_score": self.compute_quality_score(img_bgr, bbox),
-                "liveness_score": liveness_result['liveness_score'],
-                "is_spoofed": liveness_result['is_spoofed'],
-                "spoofing_confidence": liveness_result['spoofing_confidence'],
-                "anti_spoofing_signals": liveness_result['signals'],
-                "embedding": emb.tolist(),
-            }
+        quality = self.compute_quality_score(img_bgr, bbox)
+        liveness_result = self.compute_liveness_score(img_bgr, bbox)
+
+        return {
+            "face_detected": True,
+            "bbox": bbox,
+            "quality_score": quality,
+            "liveness_score": liveness_result['liveness_score'],
+            "is_spoofed": liveness_result['is_spoofed'],
+            "spoofing_confidence": liveness_result['spoofing_confidence'],
+            "anti_spoofing_signals": liveness_result['signals'],
+            "embedding": normalized_embedding,
+        }
 
 
 face_service = FaceService()
